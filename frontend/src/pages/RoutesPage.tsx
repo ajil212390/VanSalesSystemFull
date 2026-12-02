@@ -291,8 +291,6 @@ export const RoutesPage: React.FC = () => {
 
                 <TextInput
                   label="Route Code (Invoice Prefix)"
-                  placeholder="e.g. PER (auto-generated if blank)"
-                  description="Used on invoices, e.g. INV-PER-0001"
                   maxLength={10}
                   {...register('RouteCode')}
                   styles={{ input: { textTransform: 'uppercase', fontFamily: 'monospace', fontWeight: 600 } }}
