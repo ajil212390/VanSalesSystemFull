@@ -294,7 +294,7 @@ export const RoutesPage: React.FC = () => {
                   placeholder="e.g. NSD"
                   maxLength={10}
                   {...register('RouteCode')}
-                  styles={{ input: { textTransform: 'uppercase', fontFamily: 'monospace', fontWeight: 600 } }}
+                 
                 />
 
                 <TextInput
