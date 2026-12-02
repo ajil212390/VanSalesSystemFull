@@ -180,11 +180,11 @@ const formatShortProductName = (name?: string) => {
   return name.trim();
 };
 
-const formatLineBreakdown = (
+const getLineBreakdownItems = (
   lines: SalesLineItem[] | undefined,
   field: 'quantity' | 'empty_quantity'
-) => {
-  if (!lines || lines.length === 0) return '';
+): string[] => {
+  if (!lines || lines.length === 0) return [];
   const grouped = new Map<string, number>();
   for (const ln of lines) {
     const qty = Number(ln[field] || 0);
@@ -192,9 +192,57 @@ const formatLineBreakdown = (
     const label = formatShortProductName(ln.product_name) || 'Item';
     grouped.set(label, (grouped.get(label) || 0) + qty);
   }
-  return Array.from(grouped.entries())
-    .map(([label, qty]) => `${label} × ${Number.isInteger(qty) ? qty : qty.toFixed(1)}`)
-    .join(', ');
+  return Array.from(grouped.entries()).map(
+    ([label, qty]) => `${label} × ${Number.isInteger(qty) ? qty : qty.toFixed(1)}`
+  );
+};
+
+const renderQtyBreakdownCell = (
+  isReceipt: boolean,
+  totalQty: number,
+  items: string[]
+) => {
+  if (isReceipt) {
+    return (
+      <Text size="sm" fw={600} style={{ color: '#94a3b8', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+        —
+      </Text>
+    );
+  }
+  return (
+    <Group justify="flex-end" align="center" gap={8} wrap="nowrap">
+      {items.length > 0 && (
+        <Box style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4 }}>
+          {items.map((item) => (
+            <Box
+              key={item}
+              component="span"
+              style={{
+                backgroundColor: '#fef2f2',
+                color: '#991b1b',
+                border: '1px solid #fecaca',
+                borderRadius: 999,
+                padding: '1px 7px',
+                fontSize: 10.5,
+                fontWeight: 600,
+                lineHeight: 1.4,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {item}
+            </Box>
+          ))}
+        </Box>
+      )}
+      <Text
+        size="sm"
+        fw={700}
+        style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums', flexShrink: 0, minWidth: 14, textAlign: 'right' }}
+      >
+        {totalQty}
+      </Text>
+    </Group>
+  );
 };
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
@@ -1108,53 +1156,17 @@ export const RouteDetailsPage: React.FC = () => {
                         </Text>
                       </Table.Td>
                       <Table.Td style={{ minWidth: 165 }}>
-                        {isReceipt ? (
-                          <Text size="sm" fw={600} style={{ color: '#94a3b8', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                            —
-                          </Text>
-                        ) : (
-                          <Group justify="space-between" align="center" gap={8} wrap="nowrap">
-                            <Text
-                              size="10.5px"
-                              c="#64748b"
-                              fw={500}
-                              style={{ flex: 1, lineHeight: 1.35, textAlign: 'left' }}
-                            >
-                              {formatLineBreakdown(sale.lines, 'quantity') || '—'}
-                            </Text>
-                            <Text
-                              size="sm"
-                              fw={700}
-                              style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums', flexShrink: 0, textAlign: 'right' }}
-                            >
-                              {deliveredQty}
-                            </Text>
-                          </Group>
+                        {renderQtyBreakdownCell(
+                          isReceipt,
+                          deliveredQty,
+                          getLineBreakdownItems(sale.lines, 'quantity')
                         )}
                       </Table.Td>
                       <Table.Td style={{ minWidth: 165 }}>
-                        {isReceipt ? (
-                          <Text size="sm" fw={600} style={{ color: '#94a3b8', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                            —
-                          </Text>
-                        ) : (
-                          <Group justify="space-between" align="center" gap={8} wrap="nowrap">
-                            <Text
-                              size="10.5px"
-                              c="#64748b"
-                              fw={500}
-                              style={{ flex: 1, lineHeight: 1.35, textAlign: 'left' }}
-                            >
-                              {formatLineBreakdown(sale.lines, 'empty_quantity') || '—'}
-                            </Text>
-                            <Text
-                              size="sm"
-                              fw={700}
-                              style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums', flexShrink: 0, textAlign: 'right' }}
-                            >
-                              {emptyReturned}
-                            </Text>
-                          </Group>
+                        {renderQtyBreakdownCell(
+                          isReceipt,
+                          emptyReturned,
+                          getLineBreakdownItems(sale.lines, 'empty_quantity')
                         )}
                       </Table.Td>
                       <Table.Td style={{ textAlign: 'right' }}>
