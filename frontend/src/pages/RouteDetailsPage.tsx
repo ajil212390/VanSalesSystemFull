@@ -173,6 +173,30 @@ const fmtTime = (val?: string) => {
   }
 };
 
+const formatShortProductName = (name?: string) => {
+  if (!name) return '';
+  const match = name.match(/\b(\d+(?:\.\d+)?)\s*KG\b/i);
+  if (match) return `${match[1]}KG`;
+  return name.trim();
+};
+
+const formatLineBreakdown = (
+  lines: SalesLineItem[] | undefined,
+  field: 'quantity' | 'empty_quantity'
+) => {
+  if (!lines || lines.length === 0) return '';
+  const grouped = new Map<string, number>();
+  for (const ln of lines) {
+    const qty = Number(ln[field] || 0);
+    if (qty <= 0) continue;
+    const label = formatShortProductName(ln.product_name) || 'Item';
+    grouped.set(label, (grouped.get(label) || 0) + qty);
+  }
+  return Array.from(grouped.entries())
+    .map(([label, qty]) => `${label} × ${Number.isInteger(qty) ? qty : qty.toFixed(1)}`)
+    .join(', ');
+};
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export const RouteDetailsPage: React.FC = () => {
   const { routeId } = useParams<{ routeId: string }>();
@@ -952,10 +976,10 @@ export const RouteDetailsPage: React.FC = () => {
                   <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px' }}>
                     CUSTOMER
                   </Table.Th>
-                  <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right' }}>
+                  <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right', minWidth: 165 }}>
                     DELIVERED
                   </Table.Th>
-                  <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right' }}>
+                  <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right', minWidth: 165 }}>
                     EMPTY RET.
                   </Table.Th>
                   <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right' }}>
@@ -1083,15 +1107,55 @@ export const RouteDetailsPage: React.FC = () => {
                           {customerName}
                         </Text>
                       </Table.Td>
-                      <Table.Td style={{ textAlign: 'right' }}>
-                        <Text size="sm" fw={600} style={{ color: isReceipt ? '#94a3b8' : '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                          {isReceipt ? '—' : deliveredQty}
-                        </Text>
+                      <Table.Td style={{ minWidth: 165 }}>
+                        {isReceipt ? (
+                          <Text size="sm" fw={600} style={{ color: '#94a3b8', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                            —
+                          </Text>
+                        ) : (
+                          <Group justify="space-between" align="center" gap={8} wrap="nowrap">
+                            <Text
+                              size="10.5px"
+                              c="#64748b"
+                              fw={500}
+                              style={{ flex: 1, lineHeight: 1.35, textAlign: 'left' }}
+                            >
+                              {formatLineBreakdown(sale.lines, 'quantity') || '—'}
+                            </Text>
+                            <Text
+                              size="sm"
+                              fw={700}
+                              style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums', flexShrink: 0, textAlign: 'right' }}
+                            >
+                              {deliveredQty}
+                            </Text>
+                          </Group>
+                        )}
                       </Table.Td>
-                      <Table.Td style={{ textAlign: 'right' }}>
-                        <Text size="sm" fw={600} style={{ color: isReceipt ? '#94a3b8' : '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                          {isReceipt ? '—' : emptyReturned}
-                        </Text>
+                      <Table.Td style={{ minWidth: 165 }}>
+                        {isReceipt ? (
+                          <Text size="sm" fw={600} style={{ color: '#94a3b8', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                            —
+                          </Text>
+                        ) : (
+                          <Group justify="space-between" align="center" gap={8} wrap="nowrap">
+                            <Text
+                              size="10.5px"
+                              c="#64748b"
+                              fw={500}
+                              style={{ flex: 1, lineHeight: 1.35, textAlign: 'left' }}
+                            >
+                              {formatLineBreakdown(sale.lines, 'empty_quantity') || '—'}
+                            </Text>
+                            <Text
+                              size="sm"
+                              fw={700}
+                              style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums', flexShrink: 0, textAlign: 'right' }}
+                            >
+                              {emptyReturned}
+                            </Text>
+                          </Group>
+                        )}
                       </Table.Td>
                       <Table.Td style={{ textAlign: 'right' }}>
                         <Text size="sm" fw={700} style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
