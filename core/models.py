@@ -205,6 +205,7 @@ class Vehicle(models.Model):
 class Route(models.Model):
     RouteId = models.BigAutoField(primary_key=True, db_column='RouteId')
     RouteName = models.CharField(max_length=150, db_column='RouteName')
+    RouteCode = models.CharField(max_length=20, null=True, blank=True, db_column='RouteCode')
     Description = models.CharField(max_length=250, null=True, blank=True, db_column='Description')
     StartLocation = models.CharField(max_length=200, null=True, blank=True, db_column='StartLocation')
     EndLocation = models.CharField(max_length=200, null=True, blank=True, db_column='EndLocation')

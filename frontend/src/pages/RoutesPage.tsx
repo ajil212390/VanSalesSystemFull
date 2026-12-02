@@ -29,6 +29,7 @@ import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
 interface RouteItem {
   RouteId: number;
   RouteName: string;
+  RouteCode?: string | null;
   Description?: string;
   StartLocation?: string;
   EndLocation?: string;
@@ -38,6 +39,7 @@ interface RouteItem {
 
 interface RouteFormValues {
   RouteName: string;
+  RouteCode: string;
   StartLocation: string;
   EndLocation: string;
   Description: string;
@@ -66,6 +68,7 @@ export const RoutesPage: React.FC = () => {
     if (!q) return routes;
     return routes.filter((r) =>
       (r.RouteName && r.RouteName.toLowerCase().includes(q)) ||
+      (r.RouteCode && r.RouteCode.toLowerCase().includes(q)) ||
       (r.StartLocation && r.StartLocation.toLowerCase().includes(q)) ||
       (r.EndLocation && r.EndLocation.toLowerCase().includes(q)) ||
       (r.Description && r.Description.toLowerCase().includes(q))
@@ -80,6 +83,7 @@ export const RoutesPage: React.FC = () => {
     formState: { errors, isSubmitting } } = useForm<RouteFormValues>({
     defaultValues: {
       RouteName: '',
+      RouteCode: '',
       StartLocation: '',
       EndLocation: '',
       Description: '' } });
@@ -89,6 +93,7 @@ export const RoutesPage: React.FC = () => {
     mutationFn: async (data: RouteFormValues) => {
       const payload: any = {
         RouteName: data.RouteName.trim(),
+        RouteCode: data.RouteCode?.trim().toUpperCase() || null,
         StartLocation: data.StartLocation?.trim() || null,
         EndLocation: data.EndLocation?.trim() || null,
         Description: data.Description?.trim() || null,
@@ -110,7 +115,11 @@ export const RoutesPage: React.FC = () => {
       setFormOpened(false);
     },
     onError: (err: any) => {
-      const msg = err.response?.data?.RouteName?.[0] || err.response?.data?.detail || 'Failed to save route.';
+      const msg =
+        err.response?.data?.RouteCode?.[0] ||
+        err.response?.data?.RouteName?.[0] ||
+        err.response?.data?.detail ||
+        'Failed to save route.';
       notifications.show({
         title: 'Error',
         message: msg,
@@ -153,6 +162,7 @@ export const RoutesPage: React.FC = () => {
     setEditingRoute(route);
     reset({
       RouteName: route.RouteName || '',
+      RouteCode: route.RouteCode || '',
       StartLocation: route.StartLocation || '',
       EndLocation: route.EndLocation || '',
       Description: route.Description || '' });
@@ -168,6 +178,7 @@ export const RoutesPage: React.FC = () => {
     setEditingRoute(null);
     reset({
       RouteName: '',
+      RouteCode: '',
       StartLocation: '',
       EndLocation: '',
       Description: '' });
@@ -279,6 +290,15 @@ export const RoutesPage: React.FC = () => {
                 />
 
                 <TextInput
+                  label="Route Code (Invoice Prefix)"
+                  placeholder="e.g. PER (auto-generated if blank)"
+                  description="Used on invoices, e.g. INV-PER-0001"
+                  maxLength={10}
+                  {...register('RouteCode')}
+                  styles={{ input: { textTransform: 'uppercase', fontFamily: 'monospace', fontWeight: 600 } }}
+                />
+
+                <TextInput
                   label="Start Location"
                   placeholder="e.g. Main Godown"
                   {...register('StartLocation')}
@@ -351,6 +371,7 @@ export const RoutesPage: React.FC = () => {
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>Route Name</Table.Th>
+                    <Table.Th>Route Code</Table.Th>
                     <Table.Th>Start Location</Table.Th>
                     <Table.Th>End Location</Table.Th>
                     <Table.Th>Description</Table.Th>
@@ -362,6 +383,15 @@ export const RoutesPage: React.FC = () => {
                   {filteredRoutes.map((r) => (
                     <Table.Tr key={r.RouteId}>
                       <Table.Td style={{ fontWeight: 600 }}>{r.RouteName}</Table.Td>
+                      <Table.Td>
+                        {r.RouteCode ? (
+                          <Badge size="sm" variant="light" color="burgundy" ff="monospace">
+                            {r.RouteCode}
+                          </Badge>
+                        ) : (
+                          <Text size="xs" c="dimmed">—</Text>
+                        )}
+                      </Table.Td>
                       <Table.Td>{r.StartLocation || '-'}</Table.Td>
                       <Table.Td>{r.EndLocation || '-'}</Table.Td>
                       <Table.Td>{r.Description || '-'}</Table.Td>

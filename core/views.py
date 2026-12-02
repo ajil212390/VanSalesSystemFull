@@ -2533,7 +2533,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                             bill_to_receipt_map[b_ref] = clean_r_no
                             bill_to_receipt_map[b_ref.replace('INV-', '').replace('SALE-', '')] = clean_r_no
                 if pm.Narration:
-                    for m_ref in re.findall(r'(INV-?\d+|SALE-?\d+)', pm.Narration, re.IGNORECASE):
+                    for m_ref in re.findall(r'(INV(?:-[A-Z0-9]+)*-\d+|INV-?\d+|SALE-?\d+)', pm.Narration, re.IGNORECASE):
                         m_up = m_ref.upper()
                         bill_to_receipt_map[m_up] = clean_r_no
                         bill_to_receipt_map[m_up.replace('INV-', '').replace('SALE-', '')] = clean_r_no
@@ -4747,6 +4747,72 @@ def get_next_temp_receipt_number():
         if m:
             max_num = max(max_num, int(m.group(1)))
     return f"TREC-{max_num + 1:03d}"
+
+
+def get_route_invoice_prefix(route, doc_type='INV'):
+    """
+    Returns a clean, unique per-route invoice prefix such as 'INV-PER-', 'INV-KUT-',
+    'INV-NAD-', 'INV-OFF-', 'INVM-', or 'INVT-' (or 'EMTRTN-PER-' for empty-only vouchers).
+    Prefers explicit Route.RouteCode when set.
+    """
+    doc_type = (doc_type or 'INV').upper()
+    if not route or not getattr(route, 'RouteName', None):
+        return f"{doc_type}-OFF-"
+    name = route.RouteName.strip()
+    low = name.lower()
+    if doc_type == 'INV':
+        if 'office' in low or 'sale point' in low:
+            return 'INV-OFF-'
+        if 'thalassery' in low and 'godown' in low:
+            return 'INVT-'
+        if 'main' in low and 'godown' in low:
+            return 'INVM-'
+
+    explicit_code = re.sub(r'[^A-Za-z0-9]', '', getattr(route, 'RouteCode', '') or '').upper()
+    if explicit_code:
+        return f"{doc_type}-{explicit_code}-"
+
+    words = re.findall(r'[A-Za-z0-9]+', name)
+    code = words[0][:3].upper() if words else f"R{route.RouteId}"
+    return f"{doc_type}-{code}-"
+
+
+def generate_next_sequential_invoice_no(company_id, prefix, lock_route=None):
+    """
+    Generates the next sequential invoice number (e.g., INV-PER-0001) inside transaction.atomic().
+    Locks the Route row (or Company row) with select_for_update() so concurrent requests
+    never collide on the same sequence number.
+    """
+    if lock_route is not None:
+        Route.objects.select_for_update().filter(RouteId=lock_route.RouteId).first()
+    else:
+        Company.objects.select_for_update().filter(CompanyId=company_id).first()
+
+    existing = Sales.objects.filter(
+        CompanyId=company_id,
+        InvoiceNo__startswith=prefix
+    ).values_list('InvoiceNo', flat=True)
+
+    max_seq = 0
+    pattern = re.compile(rf'^{re.escape(prefix)}(\d+)$', re.IGNORECASE)
+    for inv in existing:
+        if not inv:
+            continue
+        m = pattern.match(inv.strip())
+        if m:
+            try:
+                val = int(m.group(1))
+                if val > max_seq:
+                    max_seq = val
+            except ValueError:
+                pass
+
+    seq = max_seq + 1
+    invoice_no = f"{prefix}{seq:04d}"
+    while Sales.objects.filter(CompanyId=company_id, InvoiceNo=invoice_no).exists():
+        seq += 1
+        invoice_no = f"{prefix}{seq:04d}"
+    return invoice_no
 
 
 
@@ -7473,22 +7539,17 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 'customer_name': customer_name,
             })
 
-        # Generate unique ticket ID based on transaction type (EMTRTN or INV)
-        today_str = date.today().strftime('%y%m%d')
-        prefix = 'EMTRTN' if is_empties_only else 'INV'
-
-        raw_ticket = data.get('ticket_id')
-        if raw_ticket:
-            if str(raw_ticket).startswith('DT-') or str(raw_ticket).startswith('BT-'):
-                raw_ticket = f"{prefix}-" + str(raw_ticket)[3:]
-            elif is_empties_only and not str(raw_ticket).startswith('EMTRTN-'):
-                raw_ticket = f"EMTRTN-{str(raw_ticket).split('-', 1)[-1]}"
-
-        ticket_id = raw_ticket or f"{prefix}-{today_str}-{Sales.objects.filter(CompanyId=company_id, SalesNo__startswith=f'{prefix}-{today_str}').count() + 1:03d}"
-        if Sales.objects.filter(CompanyId=company_id, SalesNo=ticket_id).exists():
-            ticket_id = f"{prefix}-{today_str}-{int(time.time()) % 100000:05d}"
+        # Generate sequential per-route invoice/voucher number atomically
+        doc_type = 'EMTRTN' if is_empties_only else 'INV'
+        route_obj = alloc.Route if alloc else None
+        inv_prefix = get_route_invoice_prefix(route_obj, doc_type=doc_type)
 
         with transaction.atomic():
+            ticket_id = generate_next_sequential_invoice_no(
+                company_id,
+                inv_prefix,
+                lock_route=route_obj,
+            )
             # 1. Parse and compute tax-inclusive GST breakdown per line
             # Gross Selling Price = Taxable Value + GST (e.g. 700 with 5% GST -> Taxable 666.67, CGST 16.67, SGST 16.66)
             total_deliv = Decimal('0.00')
@@ -12209,45 +12270,34 @@ class SalesViewSet(viewsets.ModelViewSet):
         lines_data = data.get('lines', [])
 
         # Location-specific invoice numbering compliant with GST Rule 46(b)
-        # Allows distinct consecutive sequence per godown/location:
+        # Allows distinct consecutive sequence per godown/location/route:
         # - Thalassery Godown Sales: INVT-0001
         # - Main Godown Direct Sales: INVM-0001
-        # - Van / Route Deliveries: INV-0001
+        # - Van / Route Deliveries: INV-<ROUTE>-0001
+        # - Office Sales: INV-OFF-0001
         is_van_route = rvd and rvd.Vehicle and not ('godown' in (rvd.Vehicle.VehicleNumber or '').lower())
-        if is_van_route:
-            prefix = 'INV-'
+        if is_van_route and rvd and rvd.Route:
+            prefix = get_route_invoice_prefix(rvd.Route, doc_type='INV')
         elif g_obj and (g_obj.GodownCode == 'THALASSERY' or 'thalassery' in (g_obj.GodownName or '').lower()):
             prefix = 'INVT-'
         elif g_obj and (g_obj.IsCentral or 'main' in (g_obj.GodownName or '').lower()):
             prefix = 'INVM-'
         else:
-            prefix = 'INV-'
+            prefix = 'INV-OFF-'
 
         custom_inv = data.get('InvoiceNo') or data.get('SalesNo')
-        if custom_inv and str(custom_inv).strip():
-            invoice_no = str(custom_inv).strip()
-            sales_no = invoice_no
-        else:
-            last_sale = Sales.objects.filter(
-                CompanyId=company_id,
-                InvoiceNo__startswith=prefix
-            ).order_by('-SalesId').first()
-            seq = 1
-            if last_sale and (last_sale.InvoiceNo or last_sale.SalesNo):
-                ref_str = last_sale.InvoiceNo or last_sale.SalesNo
-                digits = re.findall(r'\d+', ref_str)
-                if digits:
-                    try:
-                        seq = int(digits[-1]) + 1
-                    except ValueError:
-                        seq = 1
-            invoice_no = f"{prefix}{seq:04d}"
-            while Sales.objects.filter(CompanyId=company_id, InvoiceNo=invoice_no).exists():
-                seq += 1
-                invoice_no = f"{prefix}{seq:04d}"
-            sales_no = invoice_no
 
         with transaction.atomic():
+            if custom_inv and str(custom_inv).strip():
+                invoice_no = str(custom_inv).strip()
+                sales_no = invoice_no
+            else:
+                invoice_no = generate_next_sequential_invoice_no(
+                    company_id,
+                    prefix,
+                    lock_route=(rvd.Route if (is_van_route and rvd and rvd.Route) else None),
+                )
+                sales_no = invoice_no
             tot_deliv = Decimal('0')
             tot_empty = Decimal(str(data.get('TotalEmptyQty') or 0))
             tot_taxable = Decimal('0')

@@ -1363,6 +1363,8 @@ def format_short_ref(val):
         if nums:
             return f"PAY-{nums[-1]}"
         return s
+    if re.match(r'^INV(?:T|M|-[A-Z]{2,6})?-\d+$', s, re.I):
+        return s.upper()
     if re.match(r'^(?:SAL|INV)-', s, re.I):
         nums = re.findall(r'\d+', s)
         if nums:

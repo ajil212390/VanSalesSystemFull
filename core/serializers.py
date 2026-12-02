@@ -303,11 +303,61 @@ class RouteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Route
         fields = [
-            'RouteId', 'RouteName', 'Description', 'StartLocation', 'EndLocation',
+            'RouteId', 'RouteName', 'RouteCode', 'Description', 'StartLocation', 'EndLocation',
             'IsActive', 'CreatedAt', 'UpdatedAt', 'CompanyId',
             'delete_block_reason'
         ]
         read_only_fields = ['RouteId', 'CreatedAt', 'UpdatedAt', 'CompanyId', 'delete_block_reason']
+
+    def validate_RouteCode(self, value):
+        if value is None:
+            return None
+        cleaned = re.sub(r'[^A-Za-z0-9]', '', str(value)).upper()[:10]
+        if not cleaned:
+            return None
+        qs = Route.objects.filter(RouteCode__iexact=cleaned)
+        if self.instance:
+            qs = qs.exclude(RouteId=self.instance.RouteId)
+        request = self.context.get('request')
+        if request and getattr(request.user, 'CompanyId', None):
+            qs = qs.filter(CompanyId=request.user.CompanyId)
+        if qs.exists():
+            raise serializers.ValidationError(f"Route code '{cleaned}' is already used by another route.")
+        return cleaned
+
+    def _generate_unique_route_code(self, route_name, company_id, exclude_id=None):
+        words = re.findall(r'[A-Za-z0-9]+', route_name or '')
+        base = (words[0][:3].upper() if words else 'RTE')
+        candidate = base
+        idx = 2
+        while True:
+            qs = Route.objects.filter(CompanyId=company_id, RouteCode__iexact=candidate)
+            if exclude_id:
+                qs = qs.exclude(RouteId=exclude_id)
+            if not qs.exists():
+                return candidate
+            candidate = f"{base[:8]}{idx}"
+            idx += 1
+
+    def create(self, validated_data):
+        if not validated_data.get('RouteCode'):
+            company_id = validated_data.get('CompanyId')
+            if company_id is None:
+                request = self.context.get('request')
+                company_id = getattr(request.user, 'CompanyId', 1) if request else 1
+            validated_data['RouteCode'] = self._generate_unique_route_code(
+                validated_data.get('RouteName'), company_id
+            )
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        if 'RouteCode' in validated_data and not validated_data.get('RouteCode'):
+            validated_data['RouteCode'] = self._generate_unique_route_code(
+                validated_data.get('RouteName', instance.RouteName),
+                instance.CompanyId,
+                exclude_id=instance.RouteId,
+            )
+        return super().update(instance, validated_data)
 
     def get_delete_block_reason(self, obj):
         if RouteVehicleDriver.objects.filter(Route=obj).exists():
@@ -1060,7 +1110,7 @@ class PaymentSerializer(serializers.ModelSerializer):
                     bills.append(ref)
         if not bills and obj.Narration:
             import re
-            m = re.findall(r'(INV-?\d+|SALE-?\d+)', obj.Narration, re.IGNORECASE)
+            m = re.findall(r'(INV(?:-[A-Z0-9]+)*-\d+|INV-?\d+|SALE-?\d+)', obj.Narration, re.IGNORECASE)
             for ref in m:
                 r_up = ref.upper()
                 if r_up not in bills:

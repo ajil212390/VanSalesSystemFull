@@ -15,6 +15,7 @@ class CoreConfig(AppConfig):
                     ALTER TABLE "Payment" ADD COLUMN IF NOT EXISTS "Status" varchar(50) DEFAULT 'APPROVED';
                     ALTER TABLE "Payment" ADD COLUMN IF NOT EXISTS "DeliveryNoteId" bigint;
                     UPDATE "Payment" SET "Status" = 'APPROVED' WHERE "Status" IS NULL;
+                    ALTER TABLE "Route" ADD COLUMN IF NOT EXISTS "RouteCode" varchar(20);
                 """)
         except Exception as e:
             pass
