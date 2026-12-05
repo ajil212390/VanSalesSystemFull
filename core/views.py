@@ -2504,7 +2504,14 @@ class LedgerViewSet(viewsets.ModelViewSet):
 
         # Prefetch related sales and purchases for rich Tally-style particulars and shared invoice references
         sales_ids = [v.ReferenceId for v in [vl.Voucher for vl in vl_qs] if v and str(v.ReferenceTable or '').lower() == 'sales' and v.ReferenceId]
-        sales_map = {s.SalesId: s for s in Sales.objects.filter(Q(CustomerLedger=ledger) | Q(SalesId__in=sales_ids)).prefetch_related('lines__Product__Category', 'lines__Unit')}
+        sales_map = {
+            s.SalesId: s
+            for s in Sales.objects.filter(
+                Q(CustomerLedger=ledger) | Q(SalesId__in=sales_ids)
+            )
+            .select_related('CustomerLedger', 'RouteVehicleDriver__PaymentGroup__BankLedger')
+            .prefetch_related('lines__Product__Category', 'lines__Unit')
+        }
         purchases_map = {p.PurchaseId: p for p in Purchase.objects.filter(SupplierLedger=ledger).prefetch_related('lines__Product', 'lines__Unit')}
 
         # Pre-build mapping from bill reference (e.g. INV-87995, INV-80210) to exact Receipt Number (e.g. REC-007, REC-002)
@@ -2669,89 +2676,107 @@ class LedgerViewSet(viewsets.ModelViewSet):
                             'credit': 0.0,
                         })
                 elif vl.CreditAmount > 0:
-                    vtype = 'Receipt'
-                    narr = vl.Narration or ''
-                    # Handle split receipts: if an older voucher had a single combined split line, expand to 2 lines
-                    if (s.PaymentMethod or '').upper() == 'SPLIT':
-                        c_m = re.search(r'Cash[:\s\-\=]+[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
-                        u_m = re.search(r'(?:UPI|Bank|Online)[:\s\-\=]+[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
-                        c_split = Decimal(c_m.group(1).replace(',', '')) if c_m else Decimal('0.00')
-                        u_split = Decimal(u_m.group(1).replace(',', '')) if u_m else Decimal('0.00')
-                        paid_amt = Decimal(str(vl.CreditAmount))
-                        if c_split <= Decimal('0.00') and u_split <= Decimal('0.00'):
-                            c_split = (paid_amt / Decimal('2.00')).quantize(Decimal('0.01'))
-                            u_split = paid_amt - c_split
-                        elif c_split > Decimal('0.00') and u_split <= Decimal('0.00') and paid_amt > c_split:
-                            u_split = paid_amt - c_split
-                        elif u_split > Decimal('0.00') and c_split <= Decimal('0.00') and paid_amt > u_split:
-                            c_split = paid_amt - u_split
-                        if (c_split + u_split) != paid_amt and (c_split > 0 or u_split > 0):
-                            if c_split > 0:
-                                u_split = max(Decimal('0.00'), paid_amt - c_split)
-                            else:
-                                c_split = max(Decimal('0.00'), paid_amt - u_split)
-
-                        bank_label = 'SBI' if ('sbi' in (s.Notes or '').lower()) else ('PAYTM' if 'paytm' in (s.Notes or '').lower() else 'Bank / UPI')
-                        if s.RouteVehicleDriver and s.RouteVehicleDriver.PaymentGroup and s.RouteVehicleDriver.PaymentGroup.BankLedger:
-                            bank_label = s.RouteVehicleDriver.PaymentGroup.BankLedger.LedgerName
-
-                        rcpt_no = get_receipt_no_for_sale(s, clean_ref)
-                        pay_match = Payment.objects.filter(Q(Narration__icontains=s.InvoiceNo) | Q(Narration__icontains=s.SalesNo)).first()
-                        if pay_match and pay_match.PaymentNo:
-                            rcpt_no = pay_match.PaymentNo
-
-                        if c_split > 0:
-                            entries.append({
-                                'date': v.VoucherDate.strftime('%Y-%m-%d') if v.VoucherDate else '',
-                                'ref': rcpt_no,
-                                'vch_no': rcpt_no,
-                                'voucher_type': 'Receipt',
-                                'particulars': "By Cash",
-                                'item_name': '',
-                                'full_qty': None,
-                                'empty_qty': None,
-                                'debit': 0.0,
-                                'credit': float(c_split),
-                            })
-                        if u_split > 0:
-                            entries.append({
-                                'date': v.VoucherDate.strftime('%Y-%m-%d') if v.VoucherDate else '',
-                                'ref': rcpt_no,
-                                'vch_no': rcpt_no,
-                                'voucher_type': 'Receipt',
-                                'particulars': f"By {bank_label}",
-                                'item_name': '',
-                                'full_qty': None,
-                                'empty_qty': None,
-                                'debit': 0.0,
-                                'credit': float(u_split),
-                            })
-                    else:
-                        pm_str = (s.PaymentMethod or 'CASH').upper()
-                        if 'CASH' in pm_str:
-                            part_narr = "By Cash"
-                        elif 'PAYTM' in pm_str or 'SBI' in pm_str:
-                            part_narr = f"By {s.PaymentMethod}"
-                        else:
-                            part_narr = "By Bank / UPI" if ('UPI' in pm_str or 'BANK' in pm_str) else f"By {s.PaymentMethod}"
-
-                        rcpt_no = get_receipt_no_for_sale(s, clean_ref)
-                        pay_match = Payment.objects.filter(Q(Narration__icontains=s.InvoiceNo) | Q(Narration__icontains=s.SalesNo)).first()
-                        if pay_match and pay_match.PaymentNo:
-                            rcpt_no = pay_match.PaymentNo
-
+                    # Credits on a Sales voucher for non-customer accounts (Sales, CGST Output, SGST Output, etc.)
+                    # are revenue/tax postings, NOT customer receipts.
+                    if s.CustomerLedger_id != ledger.LedgerId:
+                        cust_label = s.CustomerLedger.LedgerName if s.CustomerLedger else 'Walk-in Customer'
                         entries.append({
                             'date': v.VoucherDate.strftime('%Y-%m-%d') if v.VoucherDate else '',
-                            'ref': rcpt_no,
-                            'vch_no': rcpt_no,
-                            'voucher_type': 'Receipt',
-                            'particulars': part_narr,
+                            'ref': clean_ref,
+                            'vch_no': clean_ref,
+                            'voucher_type': 'Sales',
+                            'particulars': f"By {cust_label}",
                             'item_name': '',
                             'full_qty': None,
                             'empty_qty': None,
                             'debit': 0.0,
                             'credit': float(vl.CreditAmount or 0),
                         })
+                    else:
+                        vtype = 'Receipt'
+                        # Handle split receipts: if an older voucher had a single combined split line, expand to 2 lines
+                        if (s.PaymentMethod or '').upper() == 'SPLIT':
+                            c_m = re.search(r'Cash[:\s\-\=]+[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
+                            u_m = re.search(r'(?:UPI|Bank|Online)[:\s\-\=]+[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
+                            c_split = Decimal(c_m.group(1).replace(',', '')) if c_m else Decimal('0.00')
+                            u_split = Decimal(u_m.group(1).replace(',', '')) if u_m else Decimal('0.00')
+                            paid_amt = Decimal(str(vl.CreditAmount))
+                            if c_split <= Decimal('0.00') and u_split <= Decimal('0.00'):
+                                c_split = (paid_amt / Decimal('2.00')).quantize(Decimal('0.01'))
+                                u_split = paid_amt - c_split
+                            elif c_split > Decimal('0.00') and u_split <= Decimal('0.00') and paid_amt > c_split:
+                                u_split = paid_amt - c_split
+                            elif u_split > Decimal('0.00') and c_split <= Decimal('0.00') and paid_amt > u_split:
+                                c_split = paid_amt - u_split
+                            if (c_split + u_split) != paid_amt and (c_split > 0 or u_split > 0):
+                                if c_split > 0:
+                                    c_split = min(c_split, paid_amt)
+                                    u_split = max(Decimal('0.00'), paid_amt - c_split)
+                                else:
+                                    u_split = min(u_split, paid_amt)
+                                    c_split = max(Decimal('0.00'), paid_amt - u_split)
+
+                            bank_label = 'SBI' if ('sbi' in (s.Notes or '').lower()) else ('PAYTM' if 'paytm' in (s.Notes or '').lower() else 'Bank / UPI')
+                            if s.RouteVehicleDriver and s.RouteVehicleDriver.PaymentGroup and s.RouteVehicleDriver.PaymentGroup.BankLedger:
+                                bank_label = s.RouteVehicleDriver.PaymentGroup.BankLedger.LedgerName
+
+                            rcpt_no = get_receipt_no_for_sale(s, clean_ref)
+                            pay_match = Payment.objects.filter(Q(Narration__icontains=s.InvoiceNo) | Q(Narration__icontains=s.SalesNo)).first()
+                            if pay_match and pay_match.PaymentNo:
+                                rcpt_no = pay_match.PaymentNo
+
+                            if c_split > 0:
+                                entries.append({
+                                    'date': v.VoucherDate.strftime('%Y-%m-%d') if v.VoucherDate else '',
+                                    'ref': rcpt_no,
+                                    'vch_no': rcpt_no,
+                                    'voucher_type': 'Receipt',
+                                    'particulars': "By Cash",
+                                    'item_name': '',
+                                    'full_qty': None,
+                                    'empty_qty': None,
+                                    'debit': 0.0,
+                                    'credit': float(c_split),
+                                })
+                            if u_split > 0:
+                                entries.append({
+                                    'date': v.VoucherDate.strftime('%Y-%m-%d') if v.VoucherDate else '',
+                                    'ref': rcpt_no,
+                                    'vch_no': rcpt_no,
+                                    'voucher_type': 'Receipt',
+                                    'particulars': f"By {bank_label}",
+                                    'item_name': '',
+                                    'full_qty': None,
+                                    'empty_qty': None,
+                                    'debit': 0.0,
+                                    'credit': float(u_split),
+                                })
+                        else:
+                            pm_str = (s.PaymentMethod or 'CASH').upper()
+                            if 'CASH' in pm_str:
+                                part_narr = "By Cash"
+                            elif 'PAYTM' in pm_str or 'SBI' in pm_str:
+                                part_narr = f"By {s.PaymentMethod}"
+                            else:
+                                part_narr = "By Bank / UPI" if ('UPI' in pm_str or 'BANK' in pm_str) else f"By {s.PaymentMethod}"
+
+                            rcpt_no = get_receipt_no_for_sale(s, clean_ref)
+                            pay_match = Payment.objects.filter(Q(Narration__icontains=s.InvoiceNo) | Q(Narration__icontains=s.SalesNo)).first()
+                            if pay_match and pay_match.PaymentNo:
+                                rcpt_no = pay_match.PaymentNo
+
+                            entries.append({
+                                'date': v.VoucherDate.strftime('%Y-%m-%d') if v.VoucherDate else '',
+                                'ref': rcpt_no,
+                                'vch_no': rcpt_no,
+                                'voucher_type': 'Receipt',
+                                'particulars': part_narr,
+                                'item_name': '',
+                                'full_qty': None,
+                                'empty_qty': None,
+                                'debit': 0.0,
+                                'credit': float(vl.CreditAmount or 0),
+                            })
 
             elif v.ReferenceTable == 'Purchase' and v.ReferenceId in purchases_map:
                 p = purchases_map[v.ReferenceId]
@@ -2800,7 +2825,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                 debit_lines = [l for l in counter_lines if (l.DebitAmount or 0) > 0]
                 clean_vno = str(v.VoucherNo).replace('SALE-', '').replace('VCH-', '')
 
-                if vl.CreditAmount > 0:
+                if vl.CreditAmount > 0 and (v.VoucherType or '').upper() != 'SALES' and str(v.ReferenceTable or '').lower() != 'sales':
                     vtype_disp = 'Receipt'
                     pay_obj = payments_map.get(v.ReferenceId) if v.ReferenceTable == 'Payment' else None
                     if not pay_obj and v.ReferenceTable == 'Payment':
