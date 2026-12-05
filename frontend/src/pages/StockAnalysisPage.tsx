@@ -409,23 +409,6 @@ export const StockAnalysisPage: React.FC = () => {
           },
         }}
       />
-      <ActionIcon
-        variant="default"
-        size="lg"
-        radius="xl"
-        onClick={() => refetch()}
-        loading={isRefetching}
-        title="Refresh Stock Data"
-        style={{
-          borderColor: '#e2e8f0',
-          backgroundColor: '#ffffff',
-          color: '#800020',
-          height: 32,
-          width: 32,
-        }}
-      >
-        <IconRefresh size={15} />
-      </ActionIcon>
 
       {/* Custom Date Range Modal */}
       <Modal
