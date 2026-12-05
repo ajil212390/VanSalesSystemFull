@@ -499,7 +499,7 @@ export const VehiclesPage: React.FC = () => {
 
                             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                                 <TextInput
-                                    label="RC Expiry Date"
+                                    label="Tax Expiry Date"
                                     type="date"
                                     {...register('RcExpiryDate')}
                                 />
@@ -589,7 +589,7 @@ export const VehiclesPage: React.FC = () => {
                                     <Table.Tr>
                                         <Table.Th>Vehicle Number</Table.Th>
                                         <Table.Th>Name / Type</Table.Th>
-                                        <Table.Th>RC Expiry</Table.Th>
+                                        <Table.Th>Tax Expiry</Table.Th>
                                         <Table.Th>Insurance Expiry</Table.Th>
                                         <Table.Th>Fitness Expiry</Table.Th>
                                         <Table.Th>Pollution Expiry</Table.Th>
