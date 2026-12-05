@@ -657,8 +657,8 @@ def generate_tax_invoice_pdf(sale):
             'tax_amount': total_cgst_sum + total_sgst_sum + total_igst_sum,
         }
 
-    # Ensure compact minimum product lines in the items table so SPLIT/multi-line invoices fit on 1 page
-    min_product_rows = 7
+    # Ensure strictly 10 product lines in the items table (compact height as requested)
+    min_product_rows = 10
     current_product_count = len(table_rows) - 1  # excluding header
     if current_product_count < min_product_rows:
         for empty_idx in range(current_product_count + 1, min_product_rows + 1):
@@ -689,7 +689,7 @@ def generate_tax_invoice_pdf(sale):
 
     items_table.setStyle(TableStyle(t_style))
     story.append(items_table)
-    story.append(Spacer(1, 3))
+    story.append(Spacer(1, 5))
 
     total_gst_sum = total_cgst_sum + total_sgst_sum + total_igst_sum
     current_bill_amount = total_gross_sum if total_gross_sum > 0 else Decimal(str(sale.GrandTotal or 0))
@@ -1255,7 +1255,7 @@ def generate_tax_invoice_pdf(sale):
         ('RIGHTPADDING', (0, 0), (-1, -1), 5),
     ]))
     story.append(combined_summary_table)
-    story.append(Spacer(1, 3))
+    story.append(Spacer(1, 5))
 
     # -------------------------------------------------------------
     # 5. AMOUNT IN WORDS & TERMS
@@ -1282,8 +1282,8 @@ def generate_tax_invoice_pdf(sale):
     terms_box.setStyle(TableStyle([
         ('BOX', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
         ('BACKGROUND', (0, 0), (-1, -1), LIGHT_BG),
-        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ('LEFTPADDING', (0, 0), (-1, -1), 8),
         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
@@ -2200,8 +2200,8 @@ def generate_receivables_summary_pdf(debtors_data, company_id=1, summary_stats=N
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#F8FAFC')),
         ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#CBD5E1')),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ('LEFTPADDING', (0, 0), (-1, -1), 8),
         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
@@ -2497,8 +2497,8 @@ def generate_payables_summary_pdf(creditors_data, company_id=1, summary_stats=No
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#F8FAFC')),
         ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor('#CBD5E1')),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ('LEFTPADDING', (0, 0), (-1, -1), 8),
         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
@@ -3048,8 +3048,8 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
         ('BACKGROUND', (0, 0), (-1, -1), LIGHT_BG),
         ('BOX', (0, 0), (-1, -1), 1, BORDER_COLOR),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
-        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ('LEFTPADDING', (0, 0), (-1, -1), 8),
         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
@@ -3405,8 +3405,8 @@ def generate_delivery_note_pdf(delivery_note, company_id=1):
         ('BACKGROUND', (0, 0), (-1, -1), LIGHT_BG),
         ('BOX', (0, 0), (-1, -1), 1, BORDER_COLOR),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
-        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ('LEFTPADDING', (0, 0), (-1, -1), 8),
         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
@@ -3734,8 +3734,8 @@ def generate_ledger_report_pdf(
         ('BOX', (6, 0), (6, 0), 1.25, PRIMARY_COLOR),
         ('BACKGROUND', (6, 0), (6, 0), CARD_BG),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ('LEFTPADDING', (0, 0), (-1, -1), 4),
         ('RIGHTPADDING', (0, 0), (-1, -1), 4),
     ]))
