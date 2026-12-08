@@ -2014,7 +2014,7 @@ export const EndAllocationsPage: React.FC = () => {
                   Are you sure you want to delete this record?
                 </Text>
                 <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
-                  All invoices and receipts associated with this record have already been synced to Accounts. If you proceed, all records and data associated with this record will be permanently deleted.
+                 Invoices and receipts are already synced to Accounts. Proceeding will permanently delete all data associated with this record.
                 </Text>
                 <Text size="sm" fw={600} c="#0f172a" style={{ lineHeight: 1.5 }}>
                   Do you want to continue?
