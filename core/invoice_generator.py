@@ -1485,6 +1485,39 @@ def generate_customer_statement_pdf(customer, sales_qs, receipts_qs, company_id=
     init_dr = op_bal if op_type == 'DR' else Decimal('0.00')
     init_cr = op_bal if op_type == 'CR' else Decimal('0.00')
 
+    # Pre-scan receipts to find which sales already have an APPROVED Payment record,
+    # so we never double-count s.PaidAmount (PAY-...) alongside its REC-... Payment.
+    from core.models import BillwiseAllocation
+    receipts_list = list(receipts_qs)
+    receipt_ids = [getattr(r, 'PaymentId', None) for r in receipts_list if getattr(r, 'PaymentId', None)]
+    receipt_covered_sale_refs = set()
+    receipt_covered_sale_ids = set()
+
+    if receipt_ids:
+        for b_ref in BillwiseAllocation.objects.filter(
+            ReferenceTable__in=['Receipt', 'Payment'],
+            ReferenceId__in=receipt_ids
+        ).values_list('BillReference', flat=True):
+            if b_ref:
+                receipt_covered_sale_refs.add(str(b_ref).strip().upper())
+
+    for r in receipts_list:
+        if hasattr(r, 'lines'):
+            for pl in r.lines.all():
+                if hasattr(pl, 'allocations'):
+                    for alloc in pl.allocations.all():
+                        if alloc.BillReference:
+                            receipt_covered_sale_refs.add(str(alloc.BillReference).strip().upper())
+        narr = str(getattr(r, 'Narration', '') or '')
+        if narr:
+            for sid_m in re.findall(r'Auto-receipt for Sale #(\d+)', narr, re.IGNORECASE):
+                try:
+                    receipt_covered_sale_ids.add(int(sid_m))
+                except ValueError:
+                    pass
+            for ref_m in re.findall(r'(INV(?:-[A-Z0-9]+)*-\d+|INV-?\d+|SALE-?\d+)', narr, re.IGNORECASE):
+                receipt_covered_sale_refs.add(ref_m.strip().upper())
+
     # Sales Invoices
     for s in sales_qs:
         gt = Decimal(str(s.GrandTotal or 0))
@@ -1499,8 +1532,17 @@ def generate_customer_statement_pdf(customer, sales_qs, receipts_qs, company_id=
             'sort_key': f"{s_date}_1_{s.SalesId}",
         })
 
+        s_inv_up = str(s.InvoiceNo or '').strip().upper()
+        s_no_up = str(s.SalesNo or '').strip().upper()
+        is_covered_by_receipt = (
+            s.SalesId in receipt_covered_sale_ids
+            or (s_inv_up and s_inv_up in receipt_covered_sale_refs)
+            or (s_no_up and s_no_up in receipt_covered_sale_refs)
+            or (s_ref and s_ref.upper() in receipt_covered_sale_refs)
+        )
+
         paid_amt = Decimal(str(s.PaidAmount or 0))
-        if paid_amt > 0:
+        if paid_amt > 0 and not is_covered_by_receipt:
             pay_ref = format_short_ref(f"PAY-{s.InvoiceNo or s.SalesNo or s.SalesId}")
             if (s.PaymentMethod or '').upper() == 'SPLIT':
                 c_split, u_split = extract_split_amounts(s)
@@ -1541,7 +1583,7 @@ def generate_customer_statement_pdf(customer, sales_qs, receipts_qs, company_id=
                 })
 
     # Receipts / Payments
-    for r in receipts_qs:
+    for r in receipts_list:
         amt = Decimal(str(getattr(r, 'Amount', 0) or 0))
         if getattr(r, 'CreatedAt', None):
             r_date = r.CreatedAt.strftime('%Y-%m-%d')
