@@ -2016,9 +2016,7 @@ export const EndAllocationsPage: React.FC = () => {
                 <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
                  Invoices and receipts are already synced to Accounts. Proceeding will permanently delete all data associated with this record.
                 </Text>
-                <Text size="sm" fw={600} c="#0f172a" style={{ lineHeight: 1.5 }}>
-                  Do you want to continue?
-                </Text>
+                
               </Stack>
             )
           ) : undefined
