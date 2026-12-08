@@ -10,6 +10,8 @@ interface DeleteConfirmModalProps {
   itemType?: string;
   description?: React.ReactNode;
   loading?: boolean;
+  confirmLabel?: string;
+  confirmColor?: string;
 }
 
 export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
@@ -21,6 +23,8 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   itemType = 'record',
   description,
   loading = false,
+  confirmLabel = 'Delete',
+  confirmColor = 'burgundy',
 }) => {
   return (
     <Modal
@@ -57,8 +61,8 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
           <Button variant="default" size="sm" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button color="burgundy" size="sm" onClick={onConfirm} loading={loading}>
-            Delete
+          <Button color={confirmColor} size="sm" onClick={onConfirm} loading={loading}>
+            {confirmLabel}
           </Button>
         </Group>
       </Stack>

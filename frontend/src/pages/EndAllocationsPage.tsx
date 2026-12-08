@@ -43,6 +43,7 @@ import {
   IconBuildingWarehouse,
   IconPencil,
   IconX,
+  IconArrowBackUp,
 } from '@tabler/icons-react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -274,30 +275,36 @@ export const EndAllocationsPage: React.FC = () => {
   // Delete / Revoke Shift End Mutation (Restores shift to active state for driver to edit)
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
-      const res = await apiClient.delete(`/end-route-drivers/${id}/?revert_only=true`);
+      const res = await apiClient.delete(`/end-route-drivers/${id}/`);
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['end-route-drivers'] });
       queryClient.invalidateQueries({ queryKey: ['delivery-notes'] });
       queryClient.invalidateQueries({ queryKey: ['receipt-notes'] });
       queryClient.invalidateQueries({ queryKey: ['van-stock'] });
       queryClient.invalidateQueries({ queryKey: ['godown-stock'] });
       queryClient.invalidateQueries({ queryKey: ['stock-analysis'] });
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
       queryClient.invalidateQueries({ queryKey: ['payments'] });
       queryClient.invalidateQueries({ queryKey: ['ledgers'] });
       setIsDetailOpen(false);
       setSelectedItem(null);
+      const isReverted = data?.reverted_to === 'LOADED';
       notifications.show({
-        title: 'Record Removed',
-        message: 'Shift settlement record deleted and stock reversed.',
-        color: 'burgundy' });
+        title: isReverted ? 'Reverted to Van' : 'Record Deleted',
+        message: data?.message || (isReverted
+          ? 'Shift reverted back to active state on the van.'
+          : 'Approved end allocation and all associated records permanently deleted.'),
+        color: 'burgundy',
+      });
     },
     onError: (err: any) => {
       notifications.show({
-        title: 'Delete Failed',
-        message: err.response?.data?.detail || 'Could not delete settlement record.',
-        color: 'red' });
+        title: 'Action Failed',
+        message: err.response?.data?.detail || 'Could not process shift action.',
+        color: 'red',
+      });
     } });
 
   const settleMutation = useMutation({
@@ -1532,16 +1539,29 @@ export const EndAllocationsPage: React.FC = () => {
                 >
                   Print Trip Sheet
                 </Button>
-                <Button
-                  variant="subtle"
-                  color="red"
-                  radius="sm"
-                  size="sm"
-                  leftSection={<IconTrash size={15} />}
-                  onClick={() => setDeleteConfirmItem(selectedItem)}
-                >
-                  Delete Record
-                </Button>
+                {selectedItem.Status?.toUpperCase() === 'PENDING' ? (
+                  <Button
+                    variant="subtle"
+                    color="orange"
+                    radius="sm"
+                    size="sm"
+                    leftSection={<IconArrowBackUp size={15} />}
+                    onClick={() => setDeleteConfirmItem(selectedItem)}
+                  >
+                    Revert to Van
+                  </Button>
+                ) : (
+                  <Button
+                    variant="subtle"
+                    color="red"
+                    radius="sm"
+                    size="sm"
+                    leftSection={<IconTrash size={15} />}
+                    onClick={() => setDeleteConfirmItem(selectedItem)}
+                  >
+                    Delete Record
+                  </Button>
+                )}
                 <Button
                   variant="default"
                   radius="sm"
@@ -1921,18 +1941,33 @@ export const EndAllocationsPage: React.FC = () => {
                         <IconEye size={17} />
                       </ActionIcon>
                     </Tooltip>
-                    <Tooltip label="Delete Settlement Record" withArrow position="top">
-                      <ActionIcon
-                        variant="subtle"
-                        color="red"
-                        size="md"
-                        radius="md"
-                        loading={deleteMutation.isPending && deleteConfirmItem?.EndRouteDriverId === item.EndRouteDriverId}
-                        onClick={() => setDeleteConfirmItem(item)}
-                      >
-                        <IconTrash size={16} />
-                      </ActionIcon>
-                    </Tooltip>
+                    {item.Status?.toUpperCase() === 'PENDING' ? (
+                      <Tooltip label="Revert Shift Back to Van" withArrow position="top">
+                        <ActionIcon
+                          variant="subtle"
+                          color="orange"
+                          size="md"
+                          radius="md"
+                          loading={deleteMutation.isPending && deleteConfirmItem?.EndRouteDriverId === item.EndRouteDriverId}
+                          onClick={() => setDeleteConfirmItem(item)}
+                        >
+                          <IconArrowBackUp size={17} />
+                        </ActionIcon>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip label="Delete Approved Record" withArrow position="top">
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          size="md"
+                          radius="md"
+                          loading={deleteMutation.isPending && deleteConfirmItem?.EndRouteDriverId === item.EndRouteDriverId}
+                          onClick={() => setDeleteConfirmItem(item)}
+                        >
+                          <IconTrash size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                    )}
                   </Group>
                 </Paper>
               );
@@ -1941,25 +1976,51 @@ export const EndAllocationsPage: React.FC = () => {
         )}
       </Paper>
 
-      {/* Standard ERP Delete Confirmation Modal */}
+      {/* Standard ERP Confirmation Modal (Revert to Van for Pending / Permanent Delete for Approved) */}
       <DeleteConfirmModal
         opened={!!deleteConfirmItem}
         onClose={() => setDeleteConfirmItem(null)}
-        title="Delete Shift Settlement"
-        itemType="shift settlement"
-        itemName={deleteConfirmItem ? `ERD-${deleteConfirmItem.EndRouteDriverId}` : ''}
+        title={
+          deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
+            ? 'Revert Shift to Van'
+            : 'Delete Approved End Allocation'
+        }
+        confirmLabel={
+          deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
+            ? 'Revert to Van'
+            : 'Delete'
+        }
+        confirmColor={
+          deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
+            ? 'orange'
+            : 'burgundy'
+        }
         description={
           deleteConfirmItem ? (
-            <Stack gap="xs">
-              <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
-                Are you sure you want to delete settlement record{' '}
-                <strong style={{ color: '#800020' }}>ERD-{deleteConfirmItem.EndRouteDriverId}</strong> for driver{' '}
-                <strong style={{ color: '#0f172a' }}>{deleteConfirmItem.driver_name}</strong> ({deleteConfirmItem.vehicle_number})?
-              </Text>
-              <Text size="xs" c="dimmed">
-                This will reverse empty and filled cylinder unloads back to the vehicle, and restore the driver&apos;s shift to active state.
-              </Text>
-            </Stack>
+            deleteConfirmItem.Status?.toUpperCase() === 'PENDING' ? (
+              <Stack gap="xs">
+                <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
+                  Are you sure you want to revert{' '}
+                  <strong style={{ color: '#800020' }}>ERD-{deleteConfirmItem.EndRouteDriverId}</strong> for driver{' '}
+                  <strong style={{ color: '#0f172a' }}>{deleteConfirmItem.driver_name}</strong> ({deleteConfirmItem.vehicle_number}) back to the van?
+                </Text>
+                <Text size="xs" c="dimmed">
+                  This will restore the shift to active state on the van for editing. (If the van already has a new active allocation, this action will be blocked.)
+                </Text>
+              </Stack>
+            ) : (
+              <Stack gap="xs">
+                <Text size="sm" fw={700} c="#800020" style={{ lineHeight: 1.5 }}>
+                  Are you sure you want to delete this record?
+                </Text>
+                <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
+                  All invoices and receipts associated with this record have already been synced to Accounts. If you proceed, all records and data associated with this record will be permanently deleted.
+                </Text>
+                <Text size="sm" fw={600} c="#0f172a" style={{ lineHeight: 1.5 }}>
+                  Do you want to continue?
+                </Text>
+              </Stack>
+            )
           ) : undefined
         }
         loading={deleteMutation.isPending}
