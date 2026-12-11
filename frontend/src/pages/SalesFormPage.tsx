@@ -70,6 +70,8 @@ export const SalesFormPage: React.FC = () => {
   // Post-sale completion modal state
   const [completionModalOpened, setCompletionModalOpened] = useState(false);
   const [createdSaleData, setCreatedSaleData] = useState<any | null>(null);
+  const [pendingPayload, setPendingPayload] = useState<any>(null);
+  const [confirmModalOpened, setConfirmModalOpened] = useState(false);
 
   // 0. Fetch Sale Data if editing
   const { data: existingSale } = useQuery<any>({
@@ -632,10 +634,26 @@ export const SalesFormPage: React.FC = () => {
         })),
     };
 
+    setPendingPayload(payload);
+    setConfirmModalOpened(true);
+  };
+
+  const handleConfirmSave = () => {
+    if (!pendingPayload) return;
     if (isEditing) {
-      updateSaleMutation.mutate(payload);
+      updateSaleMutation.mutate(pendingPayload, {
+        onSettled: () => {
+          setConfirmModalOpened(false);
+          setPendingPayload(null);
+        },
+      });
     } else {
-      createSaleMutation.mutate(payload);
+      createSaleMutation.mutate(pendingPayload, {
+        onSettled: () => {
+          setConfirmModalOpened(false);
+          setPendingPayload(null);
+        },
+      });
     }
   };
 
@@ -1127,6 +1145,98 @@ export const SalesFormPage: React.FC = () => {
           </SimpleGrid>
         </Stack>
       </form>
+
+      {/* Pre-Save Confirmation Modal */}
+      <Modal
+        opened={confirmModalOpened}
+        onClose={() => {
+          if (!createSaleMutation.isPending && !updateSaleMutation.isPending) {
+            setConfirmModalOpened(false);
+            setPendingPayload(null);
+          }
+        }}
+        title={
+          <Group gap="xs">
+            <IconReceipt2 size={20} color="#800020" />
+            <Text fw={700} style={{ color: '#800020', fontSize: '1rem' }}>
+              {isEditing ? 'Confirm Invoice Update' : 'Confirm Save & Generate Invoice'}
+            </Text>
+          </Group>
+        }
+        centered
+        radius="sm"
+        overlayProps={{ backgroundOpacity: 0.35, blur: 2 }}
+        styles={{
+          header: {
+            borderBottom: '1px solid #f1f5f9',
+            paddingBottom: '12px',
+          },
+        }}
+      >
+        <Stack gap="md" pt="xs">
+          <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
+            Please review the invoice summary before {isEditing ? 'updating' : 'generating'} this sale:
+          </Text>
+
+          <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#fdf2f4', borderColor: '#f5c2cb' }}>
+            <Stack gap={6}>
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed" fw={600}>Customer</Text>
+                <Text size="xs" fw={700} c="#0f172a">
+                  {customerOptions.find((c: any) => c.value === customerId)?.label || 'Walk-in Customer'}
+                </Text>
+              </Group>
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed" fw={600}>Sales Date</Text>
+                <Text size="xs" fw={700} c="#0f172a">{salesDate}</Text>
+              </Group>
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed" fw={600}>Items / Payment Mode</Text>
+                <Text size="xs" fw={700} c="#0f172a">
+                  {pendingPayload?.lines?.length || 0} item(s) &bull; {paymentMethod}
+                </Text>
+              </Group>
+              <Divider color="#f5c2cb" my={2} />
+              <Group justify="space-between">
+                <Text size="sm" fw={700} c="#800020">Grand Total</Text>
+                <Text size="md" fw={800} c="#800020">
+                  ₹{Number(pendingPayload?.GrandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+              </Group>
+              <Group justify="space-between">
+                <Text size="xs" c="dimmed" fw={600}>Amount Paid</Text>
+                <Text size="xs" fw={700} c="#0f172a">
+                  ₹{Number(pendingPayload?.PaidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </Text>
+              </Group>
+            </Stack>
+          </Paper>
+
+          <Group justify="flex-end" gap="xs" mt="xs">
+            <Button
+              variant="default"
+              size="sm"
+              onClick={() => {
+                setConfirmModalOpened(false);
+                setPendingPayload(null);
+              }}
+              disabled={createSaleMutation.isPending || updateSaleMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              color="burgundy"
+              size="sm"
+              leftSection={<IconCheck size={16} />}
+              onClick={handleConfirmSave}
+              loading={createSaleMutation.isPending || updateSaleMutation.isPending}
+              style={{ backgroundColor: '#800020', fontWeight: 700 }}
+            >
+              {isEditing ? 'Confirm & Update' : 'Confirm & Save'}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
 
       {/* Post-Sale Action Modal */}
       <Modal
