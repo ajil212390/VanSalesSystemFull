@@ -4757,7 +4757,7 @@ def generate_route_trip_sheet_pdf(route, details_data, company_id=1):
     right_box = [
         Paragraph("FINANCIAL SETTLEMENT", box_label),
         Spacer(1, 2),
-        Paragraph(f"Total Collections: <b>Rs. {tot_coll:,.2f}</b> (Cash: Rs. {cash_coll:,.2f} | Bank: Rs. {bank_coll:,.2f})", box_text),
+        Paragraph(f"Total Collections: <b>Rs. {tot_coll:,.2f}</b><br/>(Cash: Rs. {cash_coll:,.2f} | Bank: Rs. {bank_coll:,.2f})", box_text),
         Paragraph(f"Total Expenses: <b>Rs. {tot_exp:,.2f}</b>", box_text),
         Spacer(1, 4),
         Paragraph("NET CASH TO HAND OVER", box_label),
