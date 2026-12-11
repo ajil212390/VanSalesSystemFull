@@ -4750,13 +4750,14 @@ def generate_route_trip_sheet_pdf(route, details_data, company_id=1):
 
     tot_coll = Decimal(str(collection.get('total_collection', 0) or 0))
     cash_coll = Decimal(str(collection.get('cash_collection', 0) or 0))
+    bank_coll = Decimal(str(collection.get('bank_collection', 0) or 0))
     tot_exp = Decimal(str(expense.get('total_expense', 0) or 0))
     net_cash = Decimal(str(expense.get('net_cash', 0) or 0))
 
     right_box = [
         Paragraph("FINANCIAL SETTLEMENT", box_label),
         Spacer(1, 2),
-        Paragraph(f"Total Collections: <b>Rs. {tot_coll:,.2f}</b> (Cash: Rs. {cash_coll:,.2f})", box_text),
+        Paragraph(f"Total Collections: <b>Rs. {tot_coll:,.2f}</b> (Cash: Rs. {cash_coll:,.2f} | Bank: Rs. {bank_coll:,.2f})", box_text),
         Paragraph(f"Total Expenses: <b>Rs. {tot_exp:,.2f}</b>", box_text),
         Spacer(1, 4),
         Paragraph("NET CASH TO HAND OVER", box_label),
