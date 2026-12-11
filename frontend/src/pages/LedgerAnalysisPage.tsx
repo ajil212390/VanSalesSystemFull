@@ -1289,7 +1289,10 @@ export const LedgerAnalysisPage: React.FC = () => {
                     size="xs"
                     radius="md"
                     leftSection={<IconPrinter size={14} />}
-                    onClick={() => window.open(`/api/v1/sales/${viewingSale.SalesId}/invoice_pdf/`, '_blank')}
+                    onClick={() => {
+                      const base = apiClient.defaults.baseURL || '/api/v1';
+                      window.open(`${base}/sales/${viewingSale.SalesId}/invoice-pdf/?_t=${Date.now()}`, '_blank');
+                    }}
                   >
                     Print Invoice PDF
                   </Button>
@@ -1474,10 +1477,12 @@ export const LedgerAnalysisPage: React.FC = () => {
                       radius="md"
                       leftSection={<IconPrinter size={14} />}
                       onClick={() => {
-                        if (viewingReceipt.PaymentId) {
-                          window.open(`/api/v1/payments/${viewingReceipt.PaymentId}/receipt_pdf/`, '_blank');
-                        } else if (viewingReceipt._linkedSaleId) {
-                          window.open(`/api/v1/sales/${viewingReceipt._linkedSaleId}/invoice_pdf/`, '_blank');
+                        const base = apiClient.defaults.baseURL || '/api/v1';
+                        if (viewingReceipt._linkedSaleId) {
+                          window.open(`${base}/sales/${viewingReceipt._linkedSaleId}/invoice-pdf/?_t=${Date.now()}`, '_blank');
+                        } else {
+                          const ticket = viewingReceipt.voucher_no || viewingReceipt.PaymentNo || viewingReceipt.ReferenceNumber || `REC-${viewingReceipt.PaymentId}`;
+                          window.open(`${base}/sales/invoice-pdf/?ticket_id=${encodeURIComponent(ticket)}&_t=${Date.now()}`, '_blank');
                         }
                       }}
                     >
