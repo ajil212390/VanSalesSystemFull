@@ -44,6 +44,8 @@ interface SaleLineItem {
   Total: number;
 }
 
+const EMPTY_LIST: any[] = [];
+
 export const SalesFormPage: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
@@ -120,7 +122,7 @@ export const SalesFormPage: React.FC = () => {
   }, [existingSale]);
 
   // 1. Fetch Routes (to select Point of Sale, defaults to Office Sale Point)
-  const { data: routes = [] } = useQuery<any[]>({
+  const { data: routes = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['routes'],
     queryFn: async () => {
       const res = await apiClient.get('/routes/');
@@ -129,7 +131,7 @@ export const SalesFormPage: React.FC = () => {
   });
 
   // 1b. Fetch Godowns (to select dispensing warehouse depot)
-  const { data: godowns = [] } = useQuery<any[]>({
+  const { data: godowns = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['godowns'],
     queryFn: async () => {
       const res = await apiClient.get('/godowns/');
@@ -138,7 +140,7 @@ export const SalesFormPage: React.FC = () => {
   });
 
   // 1c. Fetch Connection Packages
-  const { data: connectionPackages = [] } = useQuery<any[]>({
+  const { data: connectionPackages = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['connection-packages'],
     queryFn: async () => {
       const res = await apiClient.get('/connection-packages/');
@@ -147,7 +149,7 @@ export const SalesFormPage: React.FC = () => {
   });
 
   // 2. Fetch Customers (Ledgers in Debtors group)
-  const { data: ledgers = [] } = useQuery<any[]>({
+  const { data: ledgers = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['ledgers'],
     queryFn: async () => {
       const res = await apiClient.get('/ledgers/');
@@ -156,7 +158,7 @@ export const SalesFormPage: React.FC = () => {
   });
 
   // 3. Fetch Products
-  const { data: products = [] } = useQuery<any[]>({
+  const { data: products = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['products'],
     queryFn: async () => {
       const res = await apiClient.get('/products/');
@@ -165,7 +167,7 @@ export const SalesFormPage: React.FC = () => {
   });
 
   // 3b. Fetch Live Stock based on selected Godown
-  const { data: dispensingStock = [] } = useQuery<any[]>({
+  const { data: dispensingStock = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['godown-stock', godownId],
     queryFn: async () => {
       const res = await apiClient.get(`/delivery-notes/godown-stock/?godown_id=${godownId}`);
@@ -182,7 +184,7 @@ export const SalesFormPage: React.FC = () => {
   }, [dispensingStock]);
 
   // 4. Fetch Customer Special Prices if customer is selected
-  const { data: customerSpecialPrices = [] } = useQuery<any[]>({
+  const { data: customerSpecialPrices = EMPTY_LIST } = useQuery<any[]>({
     queryKey: ['customer-prices', customerId],
     queryFn: async () => {
       if (!customerId) return [];
@@ -368,20 +370,27 @@ export const SalesFormPage: React.FC = () => {
 
   // Automatically update prices on existing lines if customer changes
   useEffect(() => {
-    setLines((prev) =>
-      prev.map((ln) => {
+    setLines((prev) => {
+      let changed = false;
+      const next = prev.map((ln) => {
         if (!ln.Product) return ln;
         const pId = Number(ln.Product);
         const prod = productMap.get(pId);
         const specialRate = customerPriceMap.get(pId);
         const rate = specialRate !== undefined && specialRate > 0 ? specialRate : (prod ? Number(prod.SalesPrice || 0) : 0);
+        const newTotal = Number((ln.Quantity * rate).toFixed(2));
+        if (ln.SalesPrice === rate && ln.Total === newTotal) {
+          return ln;
+        }
+        changed = true;
         return {
           ...ln,
           SalesPrice: rate,
-          Total: Number((ln.Quantity * rate).toFixed(2)),
+          Total: newTotal,
         };
-      })
-    );
+      });
+      return changed ? next : prev;
+    });
   }, [customerPriceMap, productMap]);
 
   const handleQtyChange = (index: number, qty: number) => {
