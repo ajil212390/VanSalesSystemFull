@@ -16,6 +16,8 @@ import {
   Box,
   Divider,
   CloseButton,
+  Modal,
+  ThemeIcon,
 } from '@mantine/core';
 import {
   IconSearch,
@@ -27,6 +29,11 @@ import {
   IconBook2,
   IconFileText,
   IconCash,
+  IconReceipt2,
+  IconUser,
+  IconTruck,
+  IconPackage,
+  IconReceipt,
 } from '@tabler/icons-react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -70,6 +77,8 @@ interface StatementEntry {
   debit: number;
   credit: number;
   runningBalance?: number;
+  sales_id?: number | null;
+  payment_id?: number | null;
 }
 
 export const LedgerAnalysisPage: React.FC = () => {
@@ -98,6 +107,111 @@ export const LedgerAnalysisPage: React.FC = () => {
   // PDF Generation States
   const [isGeneratingReportPdf, setIsGeneratingReportPdf] = useState(false);
   const [isGeneratingStatementPdf, setIsGeneratingStatementPdf] = useState(false);
+
+  // Invoice & Receipt Detail Popup States
+  const [viewingSale, setViewingSale] = useState<any | null>(null);
+  const [viewingReceipt, setViewingReceipt] = useState<any | null>(null);
+  const [isLoadingVoucherDetail, setIsLoadingVoucherDetail] = useState(false);
+
+  const handleOpenVoucherDetail = async (tx: StatementEntry) => {
+    const vType = (tx.voucher_type || '').toUpperCase();
+    const vNo = (tx.vch_no || tx.ref || '').trim();
+    if (!vNo || vNo === 'OP-BAL') return;
+
+    const isSaleEntry = vType === 'SALES' || vType === 'SALE' || (!vType.includes('RECEIPT') && !!tx.sales_id && !tx.payment_id);
+    const isReceiptEntry = vType === 'RECEIPT' || vNo.startsWith('REC-') || vNo.startsWith('TREC-');
+
+    if (!isSaleEntry && !isReceiptEntry) return;
+
+    try {
+      setIsLoadingVoucherDetail(true);
+
+      if (isReceiptEntry) {
+        let pmtData: any = null;
+        if (tx.payment_id) {
+          const res = await apiClient.get(`/payments/${tx.payment_id}/`);
+          pmtData = res.data;
+        } else {
+          const listRes = await apiClient.get('/payments/');
+          const list = Array.isArray(listRes.data) ? listRes.data : (listRes.data?.results || []);
+          pmtData = list.find(
+            (p: any) =>
+              String(p.PaymentNo || '').toUpperCase() === vNo.toUpperCase() ||
+              String(p.ReferenceNumber || '').toUpperCase() === vNo.toUpperCase() ||
+              String(p.voucher_no || '').toUpperCase() === vNo.toUpperCase()
+          );
+        }
+
+        if (pmtData) {
+          setViewingReceipt(pmtData);
+          return;
+        }
+
+        // Fallback: spot-paid sale receipt without a separate Payment row
+        if (tx.sales_id) {
+          const sRes = await apiClient.get(`/sales/${tx.sales_id}/`);
+          const s = sRes.data;
+          setViewingReceipt({
+            PaymentNo: vNo,
+            voucher_no: vNo,
+            party_name: s.customer_name || 'Walk-in Customer',
+            PartyLedgerId: s.CustomerLedger,
+            payment_date: s.SalesDate,
+            primary_mode: s.PaymentMethod || 'Cash',
+            Status: s.IsApproved ? 'APPROVED' : 'PENDING',
+            Amount: tx.credit || s.PaidAmount || 0,
+            Narration: s.Notes || `Payment received against ${s.InvoiceNo || s.SalesNo}`,
+            against_bills: [s.InvoiceNo || s.SalesNo].filter(Boolean),
+            lines: [
+              {
+                PaymentMode: s.PaymentMethod || 'Cash',
+                ledger_name: tx.particulars?.replace(/^By\s+/i, '') || s.PaymentMethod || 'Cash',
+                Amount: tx.credit || s.PaidAmount || 0,
+                Narration: `Against ${s.InvoiceNo || s.SalesNo}`,
+              },
+            ],
+            _linkedSaleId: s.SalesId,
+          });
+          return;
+        }
+      }
+
+      if (isSaleEntry) {
+        let saleData: any = null;
+        if (tx.sales_id) {
+          const res = await apiClient.get(`/sales/${tx.sales_id}/`);
+          saleData = res.data;
+        } else {
+          const listRes = await apiClient.get('/sales/', { params: { search: vNo } });
+          const list = Array.isArray(listRes.data) ? listRes.data : (listRes.data?.results || []);
+          saleData = list.find(
+            (s: any) =>
+              String(s.InvoiceNo || '').toUpperCase() === vNo.toUpperCase() ||
+              String(s.SalesNo || '').toUpperCase() === vNo.toUpperCase()
+          );
+        }
+
+        if (saleData) {
+          setViewingSale(saleData);
+          return;
+        }
+      }
+
+      notifications.show({
+        title: 'Details Not Found',
+        message: `Could not locate full details for ${vNo}.`,
+        color: 'orange',
+      });
+    } catch (err: any) {
+      notifications.show({
+        title: 'Error Loading Details',
+        message: err?.response?.data?.detail || err.message || `Failed to load details for ${vNo}.`,
+        color: 'red',
+      });
+    } finally {
+      setIsLoadingVoucherDetail(false);
+    }
+  };
 
   // 1. Fetch All Ledgers
   const { data: ledgers = [], isLoading, refetch } = useQuery<LedgerItem[]>({
@@ -732,9 +846,28 @@ export const LedgerAnalysisPage: React.FC = () => {
                     const isOp = tx.ref === 'OP-BAL';
                     const runVal = Number(tx.runningBalance || 0);
                     const runSuffix = runVal >= 0 ? (isDrNormal ? 'Dr' : 'Cr') : (isDrNormal ? 'Cr' : 'Dr');
+                    const vTypeUp = (tx.voucher_type || '').toUpperCase();
+                    const vNoDisp = tx.vch_no || tx.ref || '';
+                    const isClickable =
+                      !isOp &&
+                      (vTypeUp === 'SALES' ||
+                        vTypeUp === 'SALE' ||
+                        vTypeUp === 'RECEIPT' ||
+                        vNoDisp.startsWith('INV-') ||
+                        vNoDisp.startsWith('REC-') ||
+                        vNoDisp.startsWith('TREC-') ||
+                        Boolean(tx.sales_id) ||
+                        Boolean(tx.payment_id));
 
                     return (
-                      <Table.Tr key={`${tx.ref}-${idx}`} style={{ backgroundColor: isOp ? '#f8fafc' : undefined }}>
+                      <Table.Tr
+                        key={`${tx.ref}-${idx}`}
+                        style={{
+                          backgroundColor: isOp ? '#f8fafc' : undefined,
+                          cursor: isClickable ? 'pointer' : undefined,
+                        }}
+                        onClick={isClickable ? () => handleOpenVoucherDetail(tx) : undefined}
+                      >
                         <Table.Td style={{ whiteSpace: 'nowrap', fontSize: 12, fontWeight: isOp ? 600 : 500, color: '#475569' }}>
                           {formatDateDDMMYY(tx.date)}
                         </Table.Td>
@@ -777,7 +910,19 @@ export const LedgerAnalysisPage: React.FC = () => {
                           </Badge>
                         </Table.Td>
                         <Table.Td style={{ fontWeight: 600, fontSize: 12, color: '#800020' }}>
-                          {tx.vch_no || tx.ref}
+                          {isClickable ? (
+                            <Text
+                              component="span"
+                              size="xs"
+                              fw={700}
+                              c="#800020"
+                              style={{ textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' }}
+                            >
+                              {tx.vch_no || tx.ref}
+                            </Text>
+                          ) : (
+                            tx.vch_no || tx.ref
+                          )}
                         </Table.Td>
                         <Table.Td style={{ textAlign: 'right', fontWeight: 500, fontSize: 12, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
                           {tx.debit > 0 ? `₹${Number(tx.debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
@@ -827,6 +972,523 @@ export const LedgerAnalysisPage: React.FC = () => {
             </Table.ScrollContainer>
           )}
         </Paper>
+
+        {/* Loading indicator while fetching Invoice / Receipt details */}
+        <Modal
+          opened={isLoadingVoucherDetail}
+          onClose={() => {}}
+          withCloseButton={false}
+          centered
+          size="xs"
+          radius="md"
+        >
+          <Center py="md">
+            <Group gap="sm">
+              <Loader color="burgundy" size="sm" />
+              <Text size="sm" fw={600} c="#475569">Loading details…</Text>
+            </Group>
+          </Center>
+        </Modal>
+
+        {/* ── Invoice Details Modal (matching Sales Screen) ── */}
+        <Modal
+          opened={!!viewingSale}
+          onClose={() => setViewingSale(null)}
+          title={
+            <Group gap="sm" align="center">
+              <ThemeIcon size={38} radius="md" variant="light" style={{ backgroundColor: '#fdf2f4', color: '#800020', border: '1px solid #fecdd3' }}>
+                <IconReceipt2 size={20} />
+              </ThemeIcon>
+              <div>
+                <Group gap={8} align="center">
+                  <Text fw={800} style={{ color: '#800020', fontSize: 17, letterSpacing: '-0.3px' }}>
+                    Invoice Details — {viewingSale?.InvoiceNo || viewingSale?.SalesNo}
+                  </Text>
+                  {viewingSale?.IsApproved ? (
+                    <Badge
+                      size="xs"
+                      variant="outline"
+                      styles={{
+                        root: {
+                          fontWeight: 700,
+                          backgroundColor: '#fdf2f4',
+                          color: '#800020',
+                          border: '1px solid #f5c2cb',
+                          borderRadius: 4,
+                        },
+                      }}
+                    >
+                      APPROVED
+                    </Badge>
+                  ) : (
+                    <Badge
+                      size="xs"
+                      variant="outline"
+                      styles={{
+                        root: {
+                          fontWeight: 700,
+                          backgroundColor: '#fffbeb',
+                          color: '#b45309',
+                          border: '1px solid #fde68a',
+                          borderRadius: 4,
+                        },
+                      }}
+                    >
+                      PENDING APPROVAL
+                    </Badge>
+                  )}
+                </Group>
+                <Text size="xs" c="dimmed">
+                  Invoice ID: #{viewingSale?.SalesId} &bull; Delivery Ticket
+                </Text>
+              </div>
+            </Group>
+          }
+          size={920}
+          radius="lg"
+          centered
+          padding="xl"
+        >
+          {viewingSale && (
+            <Stack gap="md">
+              <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="sm">
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconUser size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: '0.5px' }}>
+                      Customer
+                    </Text>
+                  </Group>
+                  <Text size="sm" fw={800} c="#0f172a" style={{ lineHeight: 1.3 }}>
+                    {viewingSale.customer_name || 'Walk-in Customer'}
+                  </Text>
+                  <Text size="11px" c="dimmed" mt={2}>
+                    Ledger ID: #{viewingSale.CustomerLedger || 'Direct'}
+                  </Text>
+                </Paper>
+
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconCalendar size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: '0.5px' }}>
+                      Sales Date
+                    </Text>
+                  </Group>
+                  <Text size="sm" fw={800} c="#0f172a" style={{ lineHeight: 1.3 }}>
+                    {formatDateDDMMYY(viewingSale.SalesDate)}
+                  </Text>
+                  <Text size="11px" c="dimmed" mt={2}>
+                    {viewingSale.CreatedAt ? new Date(viewingSale.CreatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Recorded Date'}
+                  </Text>
+                </Paper>
+
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconTruck size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: '0.5px' }}>
+                      Route &amp; Vehicle
+                    </Text>
+                  </Group>
+                  <Text size="sm" fw={800} c="#0f172a" style={{ lineHeight: 1.3 }}>
+                    {viewingSale.route_name || viewingSale.RouteName || 'Main Route'}
+                  </Text>
+                  <Text size="11px" c="dimmed" mt={2}>
+                    {viewingSale.vehicle_number || viewingSale.VehicleName || 'Van Stock'}
+                    {(viewingSale.driver_name || viewingSale.DriverName) ? ` • ${viewingSale.driver_name || viewingSale.DriverName}` : ''}
+                  </Text>
+                </Paper>
+
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconCash size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700} style={{ letterSpacing: '0.5px' }}>
+                      Payment Mode
+                    </Text>
+                  </Group>
+                  <Badge
+                    size="sm"
+                    variant="outline"
+                    styles={{
+                      root: {
+                        fontWeight: 700,
+                        backgroundColor: (viewingSale.PaymentMethod || '').toUpperCase() === 'CREDIT' ? '#fdf2f4' : '#f8fafc',
+                        color: (viewingSale.PaymentMethod || '').toUpperCase() === 'CREDIT' ? '#800020' : '#334155',
+                        border: (viewingSale.PaymentMethod || '').toUpperCase() === 'CREDIT' ? '1px solid #f5c2cb' : '1px solid #cbd5e1',
+                        borderRadius: 4,
+                      },
+                    }}
+                  >
+                    {viewingSale.PaymentMethod || 'CASH'}
+                  </Badge>
+                  <Text size="11px" c="dimmed" mt={3}>
+                    {(viewingSale.PaymentMethod || '').toUpperCase() === 'CREDIT' ? 'Payment on Credit' : 'Payment Received'}
+                  </Text>
+                </Paper>
+              </SimpleGrid>
+
+              {/* Line Items */}
+              <Box style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
+                <Group justify="space-between" align="center" px="md" py="xs" style={{ backgroundColor: '#fdf2f4', borderBottom: '1px solid #f5c2cb' }}>
+                  <Group gap={6}>
+                    <IconPackage size={16} color="#800020" />
+                    <Text size="xs" fw={700} style={{ color: '#800020', letterSpacing: '0.4px' }} tt="uppercase">
+                      Line Items ({(viewingSale.lines || []).length})
+                    </Text>
+                  </Group>
+                  {Number(viewingSale.TotalEmptyQty || 0) > 0 && (
+                    <Badge size="xs" variant="outline" styles={{ root: { fontWeight: 700, backgroundColor: '#ffffff', color: '#64748b', border: '1px solid #e2e8f0', borderRadius: 4 } }}>
+                      {Number(viewingSale.TotalEmptyQty)} Empties Collected
+                    </Badge>
+                  )}
+                </Group>
+
+                <Table verticalSpacing="sm" highlightOnHover>
+                  <Table.Thead style={{ backgroundColor: '#fdf2f4', borderBottom: '1px solid #f5c2cb' }}>
+                    <Table.Tr>
+                      <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 800 }}>PRODUCT</Table.Th>
+                      <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 800, textAlign: 'right' }}>DELIVERED QTY</Table.Th>
+                      {viewingSale.lines?.some((ln: any) => Number(ln.EmptyQuantity || 0) > 0) && (
+                        <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 800, textAlign: 'right' }}>EMPTY RETURN</Table.Th>
+                      )}
+                      <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 800, textAlign: 'right' }}>UNIT RATE</Table.Th>
+                      <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 800, textAlign: 'right' }}>GST %</Table.Th>
+                      <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 800, textAlign: 'right' }}>LINE TOTAL</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(viewingSale.lines || []).map((ln: any, i: number) => (
+                      <Table.Tr key={i}>
+                        <Table.Td>
+                          <Text size="xs" fw={700} c="#0f172a">
+                            {ln.ProductName || ln.product_name}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td style={{ textAlign: 'right' }}>
+                          <Badge size="xs" variant="outline" styles={{ root: { fontWeight: 600, color: '#800020', borderColor: '#f5c2cb', backgroundColor: '#ffffff' } }}>
+                            {ln.Quantity || ln.quantity} NOS
+                          </Badge>
+                        </Table.Td>
+                        {viewingSale.lines?.some((x: any) => Number(x.EmptyQuantity || 0) > 0) && (
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            {Number(ln.EmptyQuantity || 0) > 0 ? (
+                              <Badge size="xs" variant="outline" styles={{ root: { fontWeight: 600, color: '#64748b', borderColor: '#e2e8f0', backgroundColor: '#ffffff' } }}>
+                                {ln.EmptyQuantity} RET
+                              </Badge>
+                            ) : (
+                              <Text size="xs" c="dimmed">-</Text>
+                            )}
+                          </Table.Td>
+                        )}
+                        <Table.Td style={{ textAlign: 'right' }}>
+                          <Text size="xs" fw={600} c="#334155">
+                            ₹{Number(ln.SalesPrice || ln.rate || 0).toFixed(2)}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td style={{ textAlign: 'right' }}>
+                          <Badge size="xs" variant="outline" color="gray" radius="sm">
+                            {Number(ln.TaxPercent || 0)}%
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td style={{ textAlign: 'right' }}>
+                          <Text size="xs" fw={800} c="#0f172a">
+                            ₹{Number(ln.Total || ln.total || 0).toFixed(2)}
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Box>
+
+              {viewingSale.Notes && (
+                <Paper p="xs" radius="md" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                  <Group gap={6} align="flex-start" wrap="nowrap">
+                    <IconFileText size={16} color="#64748b" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>
+                      <Text size="11px" fw={700} c="#475569" tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                        Delivery Narration &bull; Empties
+                      </Text>
+                      <Text size="xs" c="#334155" style={{ fontStyle: 'italic', marginTop: 1 }}>
+                        {viewingSale.Notes}
+                      </Text>
+                    </div>
+                  </Group>
+                </Paper>
+              )}
+
+              {/* Financial Summary */}
+              <Paper p="md" radius="md" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                <Group justify="space-between" align="center" wrap="wrap" gap="md">
+                  <Group gap="xl" wrap="wrap">
+                    <div>
+                      <Text size="11px" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                        Taxable SubTotal
+                      </Text>
+                      <Text size="sm" fw={700} c="#334155">
+                        ₹{Number(viewingSale.SubTotal || (Number(viewingSale.GrandTotal || 0) - Number(viewingSale.TaxAmount || 0))).toFixed(2)}
+                      </Text>
+                    </div>
+                    <div>
+                      <Text size="11px" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                        GST (Tax)
+                      </Text>
+                      <Text size="sm" fw={700} c="#334155">
+                        ₹{Number(viewingSale.TaxAmount || 0).toFixed(2)}
+                      </Text>
+                    </div>
+                    <Divider orientation="vertical" />
+                    <div>
+                      <Text size="11px" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                        Grand Total
+                      </Text>
+                      <Text size="xl" fw={800} style={{ color: '#800020', lineHeight: 1.2 }}>
+                        ₹{Number(viewingSale.GrandTotal || 0).toFixed(2)}
+                      </Text>
+                    </div>
+                    <div>
+                      <Text size="11px" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                        Amount Paid
+                      </Text>
+                      <Text size="md" fw={800} style={{ color: '#0f172a', lineHeight: 1.2 }}>
+                        ₹{Number(viewingSale.PaidAmount || 0).toFixed(2)}
+                      </Text>
+                    </div>
+                    {Number(viewingSale.GrandTotal || 0) > Number(viewingSale.PaidAmount || 0) && (
+                      <div>
+                        <Text size="11px" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                          Balance Due
+                        </Text>
+                        <Text size="md" fw={800} style={{ color: '#b91c1c', lineHeight: 1.2 }}>
+                          ₹{(Number(viewingSale.GrandTotal || 0) - Number(viewingSale.PaidAmount || 0)).toFixed(2)}
+                        </Text>
+                      </div>
+                    )}
+                    {Number(viewingSale.PaidAmount || 0) > Number(viewingSale.GrandTotal || 0) && (
+                      <div>
+                        <Text size="11px" c="dimmed" fw={700} tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                          Advance / Excess Paid
+                        </Text>
+                        <Text size="md" fw={800} style={{ color: '#800020', lineHeight: 1.2 }}>
+                          ₹{(Number(viewingSale.PaidAmount || 0) - Number(viewingSale.GrandTotal || 0)).toFixed(2)} Cr
+                        </Text>
+                      </div>
+                    )}
+                  </Group>
+
+                  <Button
+                    variant="outline"
+                    color="burgundy"
+                    size="xs"
+                    radius="md"
+                    leftSection={<IconPrinter size={14} />}
+                    onClick={() => window.open(`/api/v1/sales/${viewingSale.SalesId}/invoice_pdf/`, '_blank')}
+                  >
+                    Print Invoice PDF
+                  </Button>
+                </Group>
+              </Paper>
+            </Stack>
+          )}
+        </Modal>
+
+        {/* ── Receipt Details Modal ── */}
+        <Modal
+          opened={!!viewingReceipt}
+          onClose={() => setViewingReceipt(null)}
+          title={
+            <Group gap="sm" align="center">
+              <ThemeIcon size={38} radius="md" variant="light" style={{ backgroundColor: '#f0fdfa', color: '#0f766e', border: '1px solid #99f6e4' }}>
+                <IconReceipt size={20} />
+              </ThemeIcon>
+              <div>
+                <Group gap={8} align="center">
+                  <Text fw={800} style={{ color: '#0f766e', fontSize: 17, letterSpacing: '-0.3px' }}>
+                    Receipt Details — {viewingReceipt?.voucher_no || viewingReceipt?.PaymentNo || viewingReceipt?.ReferenceNumber}
+                  </Text>
+                  <Badge
+                    size="xs"
+                    variant="outline"
+                    color={String(viewingReceipt?.Status || 'APPROVED').toUpperCase() === 'APPROVED' ? 'teal' : 'orange'}
+                    radius="sm"
+                  >
+                    {String(viewingReceipt?.Status || 'APPROVED').toUpperCase()}
+                  </Badge>
+                </Group>
+                <Text size="xs" c="dimmed">
+                  {viewingReceipt?.PaymentId ? `Receipt ID: #${viewingReceipt.PaymentId} • ` : ''}Customer Collection Voucher
+                </Text>
+              </div>
+            </Group>
+          }
+          size={760}
+          radius="lg"
+          centered
+          padding="xl"
+        >
+          {viewingReceipt && (
+            <Stack gap="md">
+              <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconUser size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700}>
+                      Received From
+                    </Text>
+                  </Group>
+                  <Text size="sm" fw={800} c="#0f172a">
+                    {viewingReceipt.party_name || l.LedgerName}
+                  </Text>
+                  <Text size="11px" c="dimmed" mt={2}>
+                    Ledger ID: #{viewingReceipt.PartyLedgerId || l.LedgerId}
+                  </Text>
+                </Paper>
+
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconCalendar size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700}>
+                      Receipt Date
+                    </Text>
+                  </Group>
+                  <Text size="sm" fw={800} c="#0f172a">
+                    {formatDateDDMMYY(viewingReceipt.payment_date || viewingReceipt.CreatedAt)}
+                  </Text>
+                </Paper>
+
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Group gap={8} mb={4}>
+                    <ThemeIcon size={22} radius="sm" variant="subtle" color="gray">
+                      <IconCash size={14} color="#64748b" />
+                    </ThemeIcon>
+                    <Text size="11px" c="dimmed" tt="uppercase" fw={700}>
+                      Payment Mode
+                    </Text>
+                  </Group>
+                  <Badge size="sm" variant="light" color="teal" radius="sm">
+                    {viewingReceipt.primary_mode || 'CASH'}
+                  </Badge>
+                </Paper>
+              </SimpleGrid>
+
+              {/* Payment Lines */}
+              {viewingReceipt.lines && viewingReceipt.lines.length > 0 && (
+                <Box style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
+                  <Group justify="space-between" px="md" py="xs" style={{ backgroundColor: '#f0fdfa', borderBottom: '1px solid #ccfbf1' }}>
+                    <Text size="xs" fw={700} c="#0f766e" tt="uppercase">
+                      Payment Breakdown ({viewingReceipt.lines.length})
+                    </Text>
+                  </Group>
+                  <Table verticalSpacing="xs" highlightOnHover>
+                    <Table.Thead style={{ backgroundColor: '#f8fafc' }}>
+                      <Table.Tr>
+                        <Table.Th style={{ fontSize: 11, color: '#0f766e', fontWeight: 700 }}>MODE</Table.Th>
+                        <Table.Th style={{ fontSize: 11, color: '#0f766e', fontWeight: 700 }}>ACCOUNT / LEDGER</Table.Th>
+                        <Table.Th style={{ fontSize: 11, color: '#0f766e', fontWeight: 700 }}>NARRATION</Table.Th>
+                        <Table.Th style={{ fontSize: 11, color: '#0f766e', fontWeight: 700, textAlign: 'right' }}>AMOUNT</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {viewingReceipt.lines.map((pl: any, i: number) => (
+                        <Table.Tr key={i}>
+                          <Table.Td>
+                            <Badge size="xs" variant="outline" color="teal">{pl.PaymentMode || 'Cash'}</Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" fw={600} c="#0f172a">{pl.ledger_name || pl.LedgerName || 'Cash / Bank'}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" c="dimmed">{pl.Narration || '—'}</Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text size="xs" fw={700} c="#0f172a">
+                              ₹{Number(pl.Amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                            </Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Box>
+              )}
+
+              {/* Against Bills */}
+              {viewingReceipt.against_bills && viewingReceipt.against_bills.length > 0 && (
+                <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
+                  <Text size="11px" c="dimmed" fw={700} tt="uppercase" mb={6}>
+                    Adjusted Against Bills
+                  </Text>
+                  <Group gap="xs">
+                    {viewingReceipt.against_bills.map((bill: string, i: number) => (
+                      <Badge key={i} size="sm" variant="light" color="burgundy" radius="sm">
+                        {bill}
+                      </Badge>
+                    ))}
+                  </Group>
+                </Paper>
+              )}
+
+              {viewingReceipt.Narration && (
+                <Paper p="xs" radius="md" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                  <Group gap={6} align="flex-start" wrap="nowrap">
+                    <IconFileText size={16} color="#64748b" style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div>
+                      <Text size="11px" fw={700} c="#475569" tt="uppercase">
+                        Narration
+                      </Text>
+                      <Text size="xs" c="#334155" style={{ fontStyle: 'italic', marginTop: 1 }}>
+                        {viewingReceipt.Narration}
+                      </Text>
+                    </div>
+                  </Group>
+                </Paper>
+              )}
+
+              {/* Total Received */}
+              <Paper p="md" radius="md" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+                <Group justify="space-between" align="center">
+                  <div>
+                    <Text size="11px" c="dimmed" fw={700} tt="uppercase">
+                      Total Amount Received
+                    </Text>
+                    <Text size="xl" fw={800} style={{ color: '#0f766e', lineHeight: 1.2 }}>
+                      ₹{Number(viewingReceipt.Amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </Text>
+                  </div>
+                  {(viewingReceipt.PaymentId || viewingReceipt._linkedSaleId) && (
+                    <Button
+                      variant="outline"
+                      color="teal"
+                      size="xs"
+                      radius="md"
+                      leftSection={<IconPrinter size={14} />}
+                      onClick={() => {
+                        if (viewingReceipt.PaymentId) {
+                          window.open(`/api/v1/payments/${viewingReceipt.PaymentId}/receipt_pdf/`, '_blank');
+                        } else if (viewingReceipt._linkedSaleId) {
+                          window.open(`/api/v1/sales/${viewingReceipt._linkedSaleId}/invoice_pdf/`, '_blank');
+                        }
+                      }}
+                    >
+                      Print Receipt PDF
+                    </Button>
+                  )}
+                </Group>
+              </Paper>
+            </Stack>
+          )}
+        </Modal>
       </Stack>
     );
     }

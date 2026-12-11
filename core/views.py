@@ -2660,6 +2660,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                                 'is_cylinder': is_cylinder,
                                 'debit': l_debit,
                                 'credit': 0.0,
+                                'sales_id': s.SalesId,
                             })
                     else:
                         entries.append({
@@ -2674,6 +2675,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                             'is_cylinder': False,
                             'debit': float(vl.DebitAmount or 0),
                             'credit': 0.0,
+                            'sales_id': s.SalesId,
                         })
                 elif vl.CreditAmount > 0:
                     # Credits on a Sales voucher for non-customer accounts (Sales, CGST Output, SGST Output, etc.)
@@ -2737,6 +2739,8 @@ class LedgerViewSet(viewsets.ModelViewSet):
                                     'empty_qty': None,
                                     'debit': 0.0,
                                     'credit': float(c_split),
+                                    'sales_id': s.SalesId,
+                                    'payment_id': pay_match.PaymentId if pay_match else None,
                                 })
                             if u_split > 0:
                                 entries.append({
@@ -2750,6 +2754,8 @@ class LedgerViewSet(viewsets.ModelViewSet):
                                     'empty_qty': None,
                                     'debit': 0.0,
                                     'credit': float(u_split),
+                                    'sales_id': s.SalesId,
+                                    'payment_id': pay_match.PaymentId if pay_match else None,
                                 })
                         else:
                             pm_str = (s.PaymentMethod or 'CASH').upper()
@@ -2776,6 +2782,8 @@ class LedgerViewSet(viewsets.ModelViewSet):
                                 'empty_qty': None,
                                 'debit': 0.0,
                                 'credit': float(vl.CreditAmount or 0),
+                                'sales_id': s.SalesId,
+                                'payment_id': pay_match.PaymentId if pay_match else None,
                             })
 
             elif v.ReferenceTable == 'Purchase' and v.ReferenceId in purchases_map:
@@ -2845,6 +2853,8 @@ class LedgerViewSet(viewsets.ModelViewSet):
 
                     clean_vno = rcpt_no or clean_vno
 
+                    resolved_pmt_id = pay_obj.PaymentId if pay_obj else (v.ReferenceId if v.ReferenceTable in ('Payment', 'Receipt') else None)
+
                     # Check if this receipt is a SPLIT payment
                     # Case A: Voucher lines has multiple debit legs (e.g. Dr Cash, Dr SBI, Cr Customer)
                     if len(debit_lines) > 1:
@@ -2862,6 +2872,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                                 'empty_qty': None,
                                 'debit': 0.0,
                                 'credit': float(dl.DebitAmount or 0),
+                                'payment_id': resolved_pmt_id,
                             })
                     # Case B: Payment object has multiple PaymentLine records (Cash + Bank)
                     elif pay_obj and pay_obj.lines.count() > 1:
@@ -2879,6 +2890,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                                 'empty_qty': None,
                                 'debit': 0.0,
                                 'credit': float(pl.Amount or 0),
+                                'payment_id': resolved_pmt_id,
                             })
                     # Case C: Single payment leg
                     else:
@@ -2906,6 +2918,7 @@ class LedgerViewSet(viewsets.ModelViewSet):
                             'empty_qty': None,
                             'debit': 0.0,
                             'credit': float(vl.CreditAmount or 0),
+                            'payment_id': resolved_pmt_id,
                         })
                 elif vl.DebitAmount > 0 and v.VoucherType == 'SALES':
                     vtype_disp = 'Sales'
