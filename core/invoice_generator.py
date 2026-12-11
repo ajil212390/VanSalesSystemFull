@@ -4858,7 +4858,127 @@ def generate_route_trip_sheet_pdf(route, details_data, company_id=1):
 
     prod_table.setStyle(TableStyle(t_style))
     story.append(prod_table)
-    story.append(Spacer(1, 14))
+    story.append(Spacer(1, 12))
+
+    # 3B. Sales & Receipts Breakdown Table
+    recent_sales = details_data.get('recent_sales') or []
+    if recent_sales:
+        sr_title = Paragraph(
+            f"<b>SALES &amp; RECEIPTS ({len(recent_sales)})</b>",
+            ParagraphStyle('SRTitle', parent=cell_bold, fontName=FONT_BOLD, fontSize=8.5, textColor=PRIMARY_COLOR)
+        )
+        story.append(sr_title)
+        story.append(Spacer(1, 4))
+
+        sr_col_widths = [48, 82, 135, 115, 58, 62, 45]
+        sr_rows = [
+            [
+                Paragraph("<b>TIME</b>", th_left),
+                Paragraph("<b>BILL / REC #</b>", th_left),
+                Paragraph("<b>CUSTOMER</b>", th_left),
+                Paragraph("<b>DELIV / RET</b>", th_left),
+                Paragraph("<b>BILL AMT</b>", th_right),
+                Paragraph("<b>COLLECTED</b>", th_right),
+                Paragraph("<b>MODE</b>", ParagraphStyle('THCenter', parent=th_left, alignment=1)),
+            ]
+        ]
+
+        sr_cell_center = ParagraphStyle('SRCenter', parent=cell_norm, alignment=1)
+        sr_tot_bill = Decimal('0.00')
+        sr_tot_coll = Decimal('0.00')
+
+        def _short_cyl(name_str):
+            m = re.search(r'\b(\d+(?:\.\d+)?)\s*KG\b', str(name_str or ''), re.IGNORECASE)
+            return f"{m.group(1)}KG" if m else str(name_str or 'Item').strip()[:12]
+
+        for s_item in recent_sales:
+            bill_no = str(s_item.get('bill_number') or s_item.get('invoice_no') or s_item.get('sales_no') or '—')
+            is_rec = bool(
+                s_item.get('is_receipt')
+                or bill_no.startswith('TREC-')
+                or bill_no.startswith('RCPT-')
+                or bill_no.startswith('REC-')
+            )
+            t_str = str(s_item.get('time') or '—')
+            cust_str = str(s_item.get('customer_name') or s_item.get('customer') or 'Walk-in')
+            p_mode = str(s_item.get('payment_mode') or s_item.get('payment_method') or 'Cash')
+            is_credit = p_mode.strip().upper() == 'CREDIT'
+
+            gt_val = Decimal(str(s_item.get('grand_total') or 0))
+            raw_paid = s_item.get('paid_amount') if s_item.get('paid_amount') is not None else s_item.get('amount')
+            coll_val = Decimal('0.00') if is_credit else Decimal(str(raw_paid or 0))
+
+            if not is_rec:
+                sr_tot_bill += gt_val
+            sr_tot_coll += coll_val
+
+            if is_rec:
+                items_disp = "<font color='#0F766E'>Collection Receipt</font>"
+            else:
+                s_lines = s_item.get('lines') or []
+                deliv_parts = []
+                ret_parts = []
+                for ln in s_lines:
+                    lbl = _short_cyl(ln.get('product_name'))
+                    dq = float(ln.get('quantity') or 0)
+                    eq = float(ln.get('empty_quantity') or 0)
+                    if dq > 0:
+                        deliv_parts.append(f"{lbl}×{int(dq) if dq == int(dq) else dq}")
+                    if eq > 0:
+                        ret_parts.append(f"{lbl}×{int(eq) if eq == int(eq) else eq}")
+                if deliv_parts or ret_parts:
+                    d_txt = ", ".join(deliv_parts) if deliv_parts else "0"
+                    r_txt = ", ".join(ret_parts) if ret_parts else "0"
+                    items_disp = f"D: {html.escape(d_txt)}<br/><font color='#64748B'>E: {html.escape(r_txt)}</font>"
+                else:
+                    dq_tot = int(s_item.get('delivered_qty') or 0)
+                    eq_tot = int(s_item.get('empty_returned') or s_item.get('empty_qty') or 0)
+                    items_disp = f"D: {dq_tot} / E: {eq_tot}"
+
+            sr_rows.append([
+                Paragraph(html.escape(t_str), cell_norm),
+                Paragraph(f"<b>{html.escape(bill_no)}</b>", cell_norm),
+                Paragraph(html.escape(cust_str), cell_norm),
+                Paragraph(items_disp, cell_norm),
+                Paragraph("—" if is_rec else f"Rs. {gt_val:,.2f}", cell_right),
+                Paragraph(f"<b>Rs. {coll_val:,.2f}</b>", cell_right_bold),
+                Paragraph(html.escape(p_mode), sr_cell_center),
+            ])
+
+        sr_rows.append([
+            Paragraph(f"<b>TOTAL ({len(recent_sales)} ENTRIES)</b>", cell_bold),
+            Paragraph("", cell_bold),
+            Paragraph("", cell_bold),
+            Paragraph("", cell_bold),
+            Paragraph(f"<b>Rs. {sr_tot_bill:,.2f}</b>", cell_right_bold),
+            Paragraph(f"<b>Rs. {sr_tot_coll:,.2f}</b>", cell_right_burg),
+            Paragraph("", cell_bold),
+        ])
+
+        sr_table = Table(sr_rows, colWidths=sr_col_widths, repeatRows=1)
+        sr_style = [
+            ('BACKGROUND', (0, 0), (-1, 0), PRIMARY_COLOR),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#E2E8F0')),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('TOPPADDING', (0, 0), (-1, -1), 3.5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ('SPAN', (0, -1), (3, -1)),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#FDF2F4')),
+            ('LINEABOVE', (0, -1), (-1, -1), 1.2, PRIMARY_COLOR),
+            ('LINEBELOW', (0, -1), (-1, -1), 1.5, PRIMARY_COLOR),
+        ]
+        for idx_r in range(1, len(recent_sales) + 1):
+            if idx_r % 2 == 0:
+                sr_style.append(('BACKGROUND', (0, idx_r), (-1, idx_r), colors.HexColor('#F8FAFC')))
+
+        sr_table.setStyle(TableStyle(sr_style))
+        story.append(sr_table)
+        story.append(Spacer(1, 14))
+    else:
+        story.append(Spacer(1, 4))
 
     # 4. Signatures
     sig_data = [
