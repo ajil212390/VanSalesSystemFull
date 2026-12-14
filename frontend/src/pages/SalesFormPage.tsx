@@ -33,7 +33,6 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
-import { useAuthStore } from '../store/authStore';
 import { DateInputDDMMYY } from '../components/DateInputDDMMYY';
 
 interface SaleLineItem {
@@ -52,22 +51,13 @@ export const SalesFormPage: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
   const isEditing = Boolean(id);
   const queryClient = useQueryClient();
-  const user = useAuthStore((s) => s.user);
-  const userGodownId = user?.godown_id ?? user?.GodownId;
-  const isScopedManager = (user?.role || '').toLowerCase() === 'manager' && Boolean(userGodownId);
 
   const [salesDate, setSalesDate] = useState<string>(
     new Date().toISOString().split('T')[0]
   );
   const [invoiceNo, setInvoiceNo] = useState<string>('');
   const [routeId, setRouteId] = useState<string>('');
-  const [godownId, setGodownId] = useState<string>(userGodownId ? String(userGodownId) : '1');
-
-  useEffect(() => {
-    if (isScopedManager && userGodownId) {
-      setGodownId(String(userGodownId));
-    }
-  }, [isScopedManager, userGodownId]);
+  const [godownId, setGodownId] = useState<string>('1');
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [selectedConnectionPackage, setSelectedConnectionPackage] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<string>('CASH');
@@ -229,15 +219,10 @@ export const SalesFormPage: React.FC = () => {
     }));
   }, [routes]);
 
-  // Auto-select matching Godown Office/Sale Point or first route
+  // Auto-select "Office Sale Point" or first route
   React.useEffect(() => {
     if (routes.length > 0 && !routeId) {
-      const godownToken = (user?.godown_name || '').toLowerCase().replace('godown', '').replace('(central)', '').trim();
-      const matchedGodownRoute = isScopedManager && godownToken
-        ? routes.find((r: any) => (r.RouteName || '').toLowerCase().includes(godownToken) && (r.RouteName || '').toLowerCase().includes('office'))
-          || routes.find((r: any) => (r.RouteName || '').toLowerCase().includes(godownToken))
-        : null;
-      const officeRoute = matchedGodownRoute || routes.find((r: any) =>
+      const officeRoute = routes.find((r: any) =>
         (r.RouteName || '').toLowerCase().includes('office')
       );
       if (officeRoute) {
@@ -246,7 +231,7 @@ export const SalesFormPage: React.FC = () => {
         setRouteId(String(routes[0].RouteId));
       }
     }
-  }, [routes, routeId, isScopedManager, user?.godown_name]);
+  }, [routes, routeId]);
 
   // Customer options (Direct customer ledgers only - no walk-in item)
   const customerOptions = useMemo(() => {
@@ -726,16 +711,12 @@ export const SalesFormPage: React.FC = () => {
 
               <Select
                 label="Dispensing Godown"
-                data={(isScopedManager
-                  ? godowns.filter((g: any) => String(g.GodownId) === String(userGodownId))
-                  : godowns
-                ).map((g: any) => ({
+                data={godowns.map((g: any) => ({
                   value: String(g.GodownId),
                   label: `${g.GodownName}${g.IsCentral ? ' (Central)' : ''}`,
                 }))}
                 value={godownId}
-                onChange={(val) => val && !isScopedManager && setGodownId(val)}
-                readOnly={isScopedManager}
+                onChange={(val) => val && setGodownId(val)}
                 required
               />
 

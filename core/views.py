@@ -4881,45 +4881,6 @@ class PaymentViewSet(viewsets.ModelViewSet):
         if company_id:
             # Filter by ledgers belonging to the active company or unassigned
             qs = qs.filter(Q(PartyLedger__CompanyId=company_id) | Q(PartyLedger__CompanyId__isnull=True) | Q(PartyLedger__CompanyId=0))
-
-        user_godown_id = getattr(user, 'GodownId', None)
-        user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
-        if user_role == 'Manager' and user_godown_id:
-            from core.models import Godown
-            g_obj = Godown.objects.filter(GodownId=user_godown_id).first()
-            dn_ids = list(
-                DeliveryNote.objects.filter(GodownId=user_godown_id).values_list('DeliveryNoteId', flat=True)
-            )
-            pmt_filter = Q(DeliveryNoteId__in=dn_ids)
-            if g_obj:
-                if g_obj.RouteVehicleDriver_id:
-                    pmt_filter |= Q(Narration__icontains=f"[RVD:{g_obj.RouteVehicleDriver_id}]")
-                g_name = (g_obj.GodownName or '').strip()
-                g_code = (g_obj.GodownCode or '').strip().upper()
-                if g_code == 'THALASSERY' or 'thalassery' in g_name.lower():
-                    pmt_filter |= Q(Narration__icontains='INVT-') | Q(Narration__icontains='Thalassery')
-                elif g_obj.IsCentral or 'main' in g_name.lower():
-                    pmt_filter |= Q(Narration__icontains='INVM-') | Q(Narration__icontains='INV-OFF-')
-
-                # Include spot-sale / billwise receipts tied to this godown's sales
-                sale_filter = Q(RouteTripId__in=dn_ids)
-                if g_obj.RouteVehicleDriver_id:
-                    sale_filter |= Q(RouteVehicleDriver_id=g_obj.RouteVehicleDriver_id)
-                if g_code == 'THALASSERY' or 'thalassery' in g_name.lower():
-                    sale_filter |= Q(InvoiceNo__startswith='INVT-') | Q(RouteName__icontains='Thalassery')
-                elif g_obj.IsCentral or 'main' in g_name.lower():
-                    sale_filter |= Q(InvoiceNo__startswith='INVM-') | Q(InvoiceNo__startswith='INV-OFF-')
-                sale_refs = set()
-                for inv, sno in Sales.objects.filter(sale_filter).values_list('InvoiceNo', 'SalesNo'):
-                    if inv:
-                        sale_refs.add(inv)
-                    if sno:
-                        sale_refs.add(sno)
-                if sale_refs:
-                    pmt_filter |= Q(lines__allocations__BillReference__in=list(sale_refs))
-
-            qs = qs.filter(pmt_filter).distinct()
-
         return qs.order_by('-PaymentId')
 
     @action(detail=False, methods=['get'], url_path='pending-bills')
@@ -6179,7 +6140,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
         qs = DeliveryNote.objects.filter(CompanyId=company_id)
         user_godown_id = getattr(user, 'GodownId', None)
         user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
-        if user_godown_id and user_role not in ('Administrator', 'Accountant'):
+        if user_godown_id and user_role not in ('Administrator', 'Manager'):
             qs = qs.filter(Q(GodownId=user_godown_id) | Q(CreatedById=getattr(user, 'UserId', None)))
         return qs.prefetch_related(
             'lines__Product', 'lines__Unit', 'RouteVehicleDriver__Route',
@@ -12394,28 +12355,6 @@ class SalesViewSet(viewsets.ModelViewSet):
         if not include_receipts:
             qs = qs.exclude(SalesNo__startswith='RCPT-').exclude(SalesNo__startswith='TREC-')
 
-        # Scope Godown Managers strictly to their allocated godown's sales
-        user = self.request.user
-        user_godown_id = getattr(user, 'GodownId', None)
-        user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
-        if user_role == 'Manager' and user_godown_id:
-            from core.models import Godown
-            g_obj = Godown.objects.filter(CompanyId=company_id, GodownId=user_godown_id).first()
-            dn_ids = list(
-                DeliveryNote.objects.filter(CompanyId=company_id, GodownId=user_godown_id).values_list('DeliveryNoteId', flat=True)
-            )
-            godown_filter = Q(RouteTripId__in=dn_ids)
-            if g_obj:
-                if g_obj.RouteVehicleDriver_id:
-                    godown_filter |= Q(RouteVehicleDriver_id=g_obj.RouteVehicleDriver_id)
-                g_name = (g_obj.GodownName or '').strip()
-                g_code = (g_obj.GodownCode or '').strip().upper()
-                if g_code == 'THALASSERY' or 'thalassery' in g_name.lower():
-                    godown_filter |= Q(InvoiceNo__startswith='INVT-') | Q(RouteName__icontains='Thalassery')
-                elif g_obj.IsCentral or 'main' in g_name.lower():
-                    godown_filter |= Q(InvoiceNo__startswith='INVM-') | Q(InvoiceNo__startswith='INV-OFF-')
-            qs = qs.filter(godown_filter)
-
         pg_id = self.request.query_params.get('payment_group_id')
         if pg_id:
             if pg_id.upper() == 'UNASSIGNED':
@@ -12471,11 +12410,6 @@ class SalesViewSet(viewsets.ModelViewSet):
         # 1. Resolve Dispensing Godown for physical stock movement
         from core.models import Godown
         godown_id = data.get('GodownId') or data.get('godown_id')
-        u = getattr(request, 'user', None)
-        u_godown_id = getattr(u, 'GodownId', None)
-        u_role = getattr(u.UserRole, 'RoleName', '') if u and hasattr(u, 'UserRole') and u.UserRole else ''
-        if u_role == 'Manager' and u_godown_id:
-            godown_id = u_godown_id
         g_obj = None
         if godown_id:
             g_obj = Godown.objects.filter(GodownId=godown_id, CompanyId=company_id).first()
