@@ -7300,25 +7300,18 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
         dn_status = 'COMPLETED' if is_godown_transfer else 'LOADED'
 
         if not is_godown_transfer:
-            existing_loaded_dn = DeliveryNote.objects.filter(
+            existing_active_dn = DeliveryNote.objects.filter(
                 CompanyId=company_id,
                 RouteVehicleDriver_id=allocation_id,
-                Status='LOADED'
+                Status__in=['LOADED', 'PENDING_APPROVAL']
             ).order_by('-DeliveryNoteId').first()
-            if existing_loaded_dn:
+            if existing_active_dn:
+                if existing_active_dn.Status == 'PENDING_APPROVAL':
+                    return Response({
+                        'detail': f'Cannot load van: {existing_active_dn.DeliveryNoteNo} has a pending End Allocation awaiting approval. Please approve or revert it first.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
                 return Response({
-                    'detail': f'Cannot load van: {existing_loaded_dn.DeliveryNoteNo} is already active (LOADED) on this van/route. Please settle or cancel it first.'
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-            from core.models import EndRouteDriver
-            pending_end_alloc = EndRouteDriver.objects.filter(
-                CompanyId=company_id,
-                RouteVehicleDriver_id=allocation_id,
-                Status='PENDING'
-            ).first()
-            if pending_end_alloc:
-                return Response({
-                    'detail': 'Cannot load van: This van has a pending End Allocation awaiting approval. Please approve or revert it first.'
+                    'detail': f'Cannot load van: {existing_active_dn.DeliveryNoteNo} is already active (LOADED) on this van/route. Please settle or cancel it first.'
                 }, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
