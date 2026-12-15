@@ -158,6 +158,13 @@ def ensure_payment_columns():
                 ALTER TABLE "Payment" ADD COLUMN IF NOT EXISTS "ReferenceNumber" varchar(100);
                 ALTER TABLE "Payment" ADD COLUMN IF NOT EXISTS "Status" varchar(50) DEFAULT 'APPROVED';
                 ALTER TABLE "Payment" ADD COLUMN IF NOT EXISTS "DeliveryNoteId" bigint;
+                ALTER TABLE "Payment" ADD COLUMN IF NOT EXISTS "GodownId" bigint;
+                UPDATE "Payment" p
+                SET "GodownId" = dn."GodownId"
+                FROM "DeliveryNote" dn
+                WHERE p."DeliveryNoteId" = dn."DeliveryNoteId"
+                  AND p."GodownId" IS NULL
+                  AND dn."GodownId" IS NOT NULL;
                 UPDATE "Payment" SET "Status" = 'PENDING'
                 WHERE ("Status" IS NULL OR TRIM("Status") = '') AND "ReferenceNumber" LIKE 'TREC-%';
                 UPDATE "Payment" SET "Status" = 'APPROVED'
@@ -4881,6 +4888,10 @@ class PaymentViewSet(viewsets.ModelViewSet):
         if company_id:
             # Filter by ledgers belonging to the active company or unassigned
             qs = qs.filter(Q(PartyLedger__CompanyId=company_id) | Q(PartyLedger__CompanyId__isnull=True) | Q(PartyLedger__CompanyId=0))
+        user_godown_id = getattr(user, 'GodownId', None)
+        user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
+        if user_godown_id and user_role not in ('Administrator', 'Accountant'):
+            qs = qs.filter(GodownId=user_godown_id)
         return qs.order_by('-PaymentId')
 
     @action(detail=False, methods=['get'], url_path='pending-bills')
@@ -5410,6 +5421,11 @@ class PaymentViewSet(viewsets.ModelViewSet):
                 pay_no = data.get('PaymentNo') or f"PAY-{Payment.objects.count() + 1:03d}"
                 init_status = 'APPROVED'
 
+            req_user = request.user
+            req_godown_id = getattr(req_user, 'GodownId', None)
+            req_role = getattr(req_user.UserRole, 'RoleName', '') if hasattr(req_user, 'UserRole') and req_user.UserRole else ''
+            pmt_godown_id = req_godown_id if (req_godown_id and req_role not in ('Administrator', 'Accountant')) else (data.get('GodownId') or data.get('godown_id') or req_godown_id or 1)
+
             payment = Payment.objects.create(
                 PartyLedger_id=party_id,
                 Amount=amount,
@@ -5417,6 +5433,7 @@ class PaymentViewSet(viewsets.ModelViewSet):
                 PaymentNo=pay_no,
                 ReferenceNumber=ref_no,
                 Status=init_status,
+                GodownId=pmt_godown_id,
             )
             custom_payment_date = safe_parse_date(data.get('payment_date') or data.get('PaymentDate') or data.get('Date') or data.get('date'))
             if custom_payment_date:
@@ -7547,6 +7564,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                     ReferenceNumber=trec_no,
                     Status='PENDING',
                     DeliveryNoteId=latest_dn.DeliveryNoteId if latest_dn else None,
+                    GodownId=latest_dn.GodownId if latest_dn else None,
                 )
 
                 pm_upper = (payment_method or 'CASH').upper()
@@ -7828,6 +7846,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         ReferenceNumber=trec_no,
                         Status='PENDING',
                         DeliveryNoteId=latest_dn.DeliveryNoteId if latest_dn else None,
+                        GodownId=latest_dn.GodownId if latest_dn else None,
                     )
 
                     pm_upper = (payment_method or 'CASH').upper()
@@ -7886,6 +7905,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         ReferenceNumber=trec_no,
                         Status='PENDING',
                         DeliveryNoteId=latest_dn.DeliveryNoteId if latest_dn else None,
+                        GodownId=latest_dn.GodownId if latest_dn else None,
                     )
 
                     pm_upper = (payment_method or 'CASH').upper()
@@ -8878,6 +8898,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         ReferenceNumber=trec_no,
                         Status='PENDING',
                         DeliveryNoteId=sale.RouteTripId,
+                        GodownId=sale.GodownId,
                     )
                 else:
                     linked_pmt.Amount = sale.PaidAmount
@@ -10031,33 +10052,6 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
             if rn.GodownId and rn.GodownId != user_godown_id:
                 return Response({
                     'success': False,
-                    'message': f'Unauthorized: This Receipt Note belongs to destination depot #{rn.GodownId}. Only that godown manager or an Administrator can verify and accept it into stock.'
-                }, status=status.HTTP_403_FORBIDDEN)
-
-        company_id = getattr(request.user, 'CompanyId', 1) or 1
-        alloc_id = rn.RouteVehicleDriver_id
-
-        from core.models import Godown
-        godowns = list(Godown.objects.filter(CompanyId=company_id, IsActive=True))
-        godowns_by_id = {g.GodownId: g for g in godowns}
-        central_godown = next((g for g in godowns if g.IsCentral), None) or (godowns[0] if godowns else None)
-
-        target_godown_id = request.data.get('godown_id') or rn.GodownId
-        default_target_godown = godowns_by_id.get(int(target_godown_id)) if target_godown_id else central_godown
-        default_rvd_id = default_target_godown.RouteVehicleDriver_id if default_target_godown else 1
-        default_godown_name = default_target_godown.GodownName if default_target_godown else 'Main Godown'
-
-        is_cross_depot = bool(rn.SourceGodownId or ('Cross-Depot' in (rn.Remarks or '')))
-
-        # Parse filled and empty breakdown from remarks if present
-        f_by_prod = {}
-        e_by_prod = {}
-        rem_text = rn.Remarks or ''
-        if 'Filled:' in rem_text and 'Empty:' in rem_text:
-            try:
-                f_m = re.search(r'Filled:\s*([^•|]+)', rem_text)
-                if f_m:
-                    f_sec = f_m.group(1).strip()
                     if f_sec and f_sec != '0':
                         for part in f_sec.split(','):
                             if 'x' in part:
@@ -12149,6 +12143,7 @@ def post_sale_voucher(sale, company_id=1, sync_balances=True):
                 ReferenceNumber=get_next_temp_receipt_number() if not sale.IsApproved else None,
                 Status='APPROVED' if sale.IsApproved else 'PENDING',
                 DeliveryNoteId=sale.RouteTripId,
+                GodownId=sale.GodownId,
             )
         else:
             pay_rec.PartyLedger = customer
