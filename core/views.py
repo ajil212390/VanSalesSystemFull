@@ -143,6 +143,53 @@ def sync_ledger_balances(*ledger_ids):
         )
 
 
+_sales_columns_checked = False
+
+
+def ensure_sales_columns():
+    global _sales_columns_checked
+    if _sales_columns_checked:
+        return
+    try:
+        from django.db import connection
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                ALTER TABLE "Sales" ADD COLUMN IF NOT EXISTS "GodownId" bigint;
+                UPDATE "Sales" s
+                SET "GodownId" = dn."GodownId"
+                FROM "DeliveryNote" dn
+                WHERE s."RouteTripId" = dn."DeliveryNoteId"
+                  AND s."GodownId" IS NULL
+                  AND dn."GodownId" IS NOT NULL;
+                UPDATE "Sales" s
+                SET "GodownId" = g."GodownId"
+                FROM "Godown" g
+                WHERE s."RouteVehicleDriverId" = g."RouteVehicleDriverId"
+                  AND s."GodownId" IS NULL;
+                UPDATE "Sales" s
+                SET "GodownId" = u."GodownId"
+                FROM "User" u
+                WHERE s."ApprovedById" = u."UserId"
+                  AND s."GodownId" IS NULL
+                  AND u."GodownId" IS NOT NULL;
+                UPDATE "Sales" s
+                SET "GodownId" = g."GodownId"
+                FROM "Godown" g
+                WHERE s."GodownId" IS NULL
+                  AND UPPER(COALESCE(s."InvoiceNo", '')) LIKE 'INVT-%'
+                  AND LOWER(g."GodownName") LIKE '%thalassery%';
+                UPDATE "Sales" s
+                SET "GodownId" = COALESCE(
+                    (SELECT g."GodownId" FROM "Godown" g WHERE g."IsCentral" = TRUE LIMIT 1),
+                    1
+                )
+                WHERE s."GodownId" IS NULL;
+            """)
+        _sales_columns_checked = True
+    except Exception:
+        pass
+
+
 _payment_columns_checked = False
 
 
@@ -424,6 +471,7 @@ class DriverViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         qs = Driver.objects.filter(CompanyId=company_id).order_by('-DriverId')
         if self.request.query_params.get('include_godowns') != 'true':
@@ -454,6 +502,7 @@ class VehicleViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         qs = Vehicle.objects.filter(CompanyId=company_id).order_by('-VehicleId')
         if self.request.query_params.get('include_godowns') != 'true':
@@ -1582,6 +1631,7 @@ class RouteVehicleDriverViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         qs = (
             RouteVehicleDriver.objects
@@ -10052,6 +10102,33 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
             if rn.GodownId and rn.GodownId != user_godown_id:
                 return Response({
                     'success': False,
+                    'message': f'Unauthorized: This Receipt Note belongs to destination depot #{rn.GodownId}. Only that godown manager or an Administrator can verify and accept it into stock.'
+                }, status=status.HTTP_403_FORBIDDEN)
+
+        company_id = getattr(request.user, 'CompanyId', 1) or 1
+        alloc_id = rn.RouteVehicleDriver_id
+
+        from core.models import Godown
+        godowns = list(Godown.objects.filter(CompanyId=company_id, IsActive=True))
+        godowns_by_id = {g.GodownId: g for g in godowns}
+        central_godown = next((g for g in godowns if g.IsCentral), None) or (godowns[0] if godowns else None)
+
+        target_godown_id = request.data.get('godown_id') or rn.GodownId
+        default_target_godown = godowns_by_id.get(int(target_godown_id)) if target_godown_id else central_godown
+        default_rvd_id = default_target_godown.RouteVehicleDriver_id if default_target_godown else 1
+        default_godown_name = default_target_godown.GodownName if default_target_godown else 'Main Godown'
+
+        is_cross_depot = bool(rn.SourceGodownId or ('Cross-Depot' in (rn.Remarks or '')))
+
+        # Parse filled and empty breakdown from remarks if present
+        f_by_prod = {}
+        e_by_prod = {}
+        rem_text = rn.Remarks or ''
+        if 'Filled:' in rem_text and 'Empty:' in rem_text:
+            try:
+                f_m = re.search(r'Filled:\s*([^•|]+)', rem_text)
+                if f_m:
+                    f_sec = f_m.group(1).strip()
                     if f_sec and f_sec != '0':
                         for part in f_sec.split(','):
                             if 'x' in part:
@@ -12339,6 +12416,7 @@ class SalesViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         qs = Sales.objects.filter(CompanyId=company_id).select_related(
             'RouteVehicleDriver__Route', 'RouteVehicleDriver__Vehicle', 'RouteVehicleDriver__Driver',
@@ -12403,6 +12481,7 @@ class SalesViewSet(viewsets.ModelViewSet):
         return qs
 
     def create(self, request, *args, **kwargs):
+        ensure_sales_columns()
         company_id = getattr(request.user, 'CompanyId', 1) or 1
         data = request.data
         sales_date = safe_parse_date(data.get('SalesDate')) or date.today()
@@ -13382,6 +13461,7 @@ class ConnectionPackageViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         qs = ConnectionPackage.objects.filter(CompanyId=company_id).select_related(
             'CylinderProduct'
@@ -13414,6 +13494,7 @@ class GodownViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         return Godown.objects.filter(CompanyId=company_id, IsActive=True).select_related('RouteVehicleDriver')
 
@@ -13488,6 +13569,7 @@ class PaymentGroupViewSet(viewsets.ModelViewSet):
     pagination_class = None
 
     def get_queryset(self):
+        ensure_sales_columns()
         company_id = getattr(self.request.user, 'CompanyId', 1) or 1
         qs = (
             PaymentGroup.objects
