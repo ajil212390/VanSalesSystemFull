@@ -160,10 +160,26 @@ export const DeliveryNotesPage: React.FC = () => {
   });
 
   const allocationOptions = useMemo(() => {
-    const vanOpts = allocations.map((a: any) => ({
-      value: String(a.RouteVehicleDriverId),
-      label: `${a.VehicleNumber} • ${a.DriverName} (${a.RouteName})`,
-    }));
+    const loadedRvdIds = new Set<number>(
+      deliveryNotes
+        .filter(
+          (d) =>
+            d.Status === 'LOADED' &&
+            (!editingNote || d.DeliveryNoteId !== editingNote.DeliveryNoteId)
+        )
+        .map((d) => Number(d.RouteVehicleDriver))
+    );
+
+    const vanOpts = allocations.map((a: any) => {
+      const isLoaded = loadedRvdIds.has(Number(a.RouteVehicleDriverId));
+      return {
+        value: String(a.RouteVehicleDriverId),
+        label: isLoaded
+          ? `${a.VehicleNumber} • ${a.DriverName} (${a.RouteName}) (Loaded)`
+          : `${a.VehicleNumber} • ${a.DriverName} (${a.RouteName})`,
+        disabled: isLoaded,
+      };
+    });
 
     // Other godowns excluding the currently selected dispatch godown
     const godownOpts = godowns

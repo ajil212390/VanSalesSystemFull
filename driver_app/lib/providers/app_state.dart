@@ -322,6 +322,12 @@ class AppState extends ChangeNotifier {
   String driverName = '';
   String fullName = '';
   String loggedInUsername = '';
+  String userRole = '';
+  int? userGodownId;
+  String userGodownName = '';
+  bool get isManagerLogin =>
+      userRole.toLowerCase().contains('manager') &&
+      !userRole.toLowerCase().contains('admin');
   String driverId = '';
   int? currentDriverDbId;
   int? currentAllocationId;
@@ -537,6 +543,9 @@ class AppState extends ChangeNotifier {
       final dId = driverIdParam ?? (user != null ? safeIntNullable(user['driver_id'] ?? user['DriverId']) : null);
 
       if (user != null) {
+        userRole = user['role']?.toString().trim() ?? '';
+        userGodownId = safeIntNullable(user['godown_id'] ?? user['GodownId']);
+        userGodownName = (user['godown_name'] ?? user['GodownName'] ?? '').toString().trim();
         final uname = user['username']?.toString().trim();
         if (uname != null && uname.isNotEmpty) {
           loggedInUsername = uname;
@@ -1890,6 +1899,15 @@ class AppState extends ChangeNotifier {
       if (analysis != null) {
         adminSummary = analysis['summary'] as Map<String, dynamic>? ?? {};
         adminGodowns = List<Map<String, dynamic>>.from(analysis['godowns'] as List? ?? []);
+        if (userGodownId != null && userGodownName.isEmpty && adminGodowns.isNotEmpty) {
+          final mg = adminGodowns.firstWhere(
+            (g) => safeIntNullable(g['GodownId']) == userGodownId,
+            orElse: () => {},
+          );
+          if (mg.isNotEmpty) {
+            userGodownName = (mg['GodownName'] ?? mg['name'] ?? '').toString().trim();
+          }
+        }
         adminVans = List<Map<String, dynamic>>.from(analysis['all_vans'] as List? ?? []);
         adminRecentNotes = List<Map<String, dynamic>>.from(analysis['recent_notes'] as List? ?? []);
 

@@ -5,6 +5,7 @@ import '../providers/app_state.dart';
 import '../services/api_service.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/smooth_transitions.dart';
+import 'create_delivery_note_screen.dart';
 import 'login_screen.dart';
 
 class AdminScreen extends StatefulWidget {
@@ -168,7 +169,7 @@ class _AdminScreenState extends State<AdminScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: _buildSeamlessAppBar(),
+      appBar: _buildSeamlessAppBar(state),
       body: Stack(
         children: [
           Positioned.fill(
@@ -306,19 +307,29 @@ class _AdminScreenState extends State<AdminScreen> {
     );
   }
 
-  PreferredSizeWidget _buildSeamlessAppBar() {
-    String title = 'Admin';
-    String subtitle = 'Executive van & Inventory Overview';
+  PreferredSizeWidget _buildSeamlessAppBar(AppState state) {
+    final isManager = state.isManagerLogin;
+    final godownLabel = state.userGodownName;
+    final prefix = (isManager && godownLabel.isNotEmpty) ? '$godownLabel • ' : '';
+
+    final managerName = state.loggedInUsername.isNotEmpty
+        ? state.loggedInUsername
+        : (state.fullName.isNotEmpty ? state.fullName : 'Manager');
+
+    String title = isManager ? managerName : 'Admin';
+    String subtitle = isManager
+        ? '${prefix}Godown Stock & Fleet Overview'
+        : 'Executive van & Inventory Overview';
 
     if (_currentIndex == 1) {
       title = 'Van Fleet';
-      subtitle = 'Live Route & Delivery Monitoring';
+      subtitle = '${prefix}Live Route & Delivery Monitoring';
     } else if (_currentIndex == 2) {
       title = 'Fleet Revenue';
-      subtitle = 'Collections & Trip Settlements';
+      subtitle = '${prefix}Collections & Trip Settlements';
     } else if (_currentIndex == 3) {
       title = 'Stock Inventory';
-      subtitle = 'Distribution Hubs & Onboard Stock';
+      subtitle = '${prefix}Distribution Hubs & Onboard Stock';
     }
 
     return AppBar(
@@ -332,8 +343,8 @@ class _AdminScreenState extends State<AdminScreen> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
+          _FloatingMarqueeText(
+            text: title,
             style: GoogleFonts.inter(
               fontSize: 20,
               fontWeight: FontWeight.w800,
@@ -341,8 +352,8 @@ class _AdminScreenState extends State<AdminScreen> {
               letterSpacing: -0.3,
             ),
           ),
-          Text(
-            subtitle,
+          _FloatingMarqueeText(
+            text: subtitle,
             style: GoogleFonts.inter(
               fontSize: 11,
               fontWeight: FontWeight.w500,
@@ -419,7 +430,6 @@ class _AdminScreenState extends State<AdminScreen> {
     final todayRevenue = state.adminTotalRevenueToday;
 
     final totalFilledSystem = centralGodownFilled + vansOnboardFilled;
-    final totalSystemCylinders = totalFilledSystem + totalWarehouseEmpty;
     final todayDeliveriesCount = state.adminSummary.containsKey('today_deliveries_count')
         ? safeInt(state.adminSummary['today_deliveries_count'])
         : state.todayDeliveredCount;
@@ -447,6 +457,34 @@ class _AdminScreenState extends State<AdminScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (state.isManagerLogin && state.userGodownName.isNotEmpty) ...[
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFDF2F4),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFF5C2CE)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warehouse_rounded, color: Color(0xFF800020), size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        '${state.userGodownName} • Manager View',
+                        style: GoogleFonts.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF800020),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             // 4 Executive KPI Tiles
             Row(
               children: [
@@ -483,13 +521,81 @@ class _AdminScreenState extends State<AdminScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: _buildStatTile(
-                    title: 'TOTAL STOCK',
-                    value: '$totalSystemCylinders cyl',
-                    subtext: '$totalFilledSystem filled • $totalWarehouseEmpty empty',
+                    title: 'FILLED STOCK',
+                    value: '$totalFilledSystem cyl',
+                    subtext: '$totalWarehouseEmpty empty',
                     icon: Icons.warehouse_rounded,
                   ),
                 ),
               ],
+            ),
+
+            const SizedBox(height: 12),
+
+            // Quick Action: Create Delivery Note (Load Van)
+            InkWell(
+              onTap: () => Navigator.push(
+                context,
+                SmoothPageRoute(page: const CreateDeliveryNoteScreen()),
+              ),
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF800020), Color(0xFF630018)],
+                    begin: Alignment.centerLeft,
+                    end: Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x24800020),
+                      blurRadius: 10,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.local_shipping_rounded, color: Colors.white, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'New Delivery Note (Load Van)',
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Text(
+                            state.isManagerLogin && state.userGodownName.isNotEmpty
+                                ? 'Allocate filled cylinders from ${state.userGodownName} to route van'
+                                : 'Allocate filled cylinders from godown to route van',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 15),
+                  ],
+                ),
+              ),
             ),
 
             const SizedBox(height: 16),
@@ -600,10 +706,8 @@ class _AdminScreenState extends State<AdminScreen> {
                                     Row(
                                       children: [
                                         Flexible(
-                                          child: Text(
-                                            plate,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
+                                          child: _FloatingMarqueeText(
+                                            text: plate,
                                             style: GoogleFonts.inter(
                                               fontSize: 13.5,
                                               fontWeight: FontWeight.w800,
@@ -633,10 +737,8 @@ class _AdminScreenState extends State<AdminScreen> {
                                       ],
                                     ),
                                     const SizedBox(height: 2),
-                                    Text(
-                                      '$driver • $route',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    _FloatingMarqueeText(
+                                      text: '$driver • $route',
                                       style: GoogleFonts.inter(
                                         fontSize: 11,
                                         fontWeight: FontWeight.w500,
@@ -1794,7 +1896,6 @@ class _AdminScreenState extends State<AdminScreen> {
 
     final grandTotalFilled = totalFilledGodown + totalFilledVans;
     final grandTotalEmpty = totalEmptyGodown + totalEmptyVans;
-    final grandTotalAll = grandTotalFilled + grandTotalEmpty;
 
     final catalogProducts = state.warehouseItems;
 
@@ -1864,12 +1965,21 @@ class _AdminScreenState extends State<AdminScreen> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '$grandTotalAll Cylinders',
+                    '$grandTotalFilled Filled',
                     style: GoogleFonts.inter(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
                       color: const Color(0xFF0F172A),
                       letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Empty: $grandTotalEmpty cyl',
+                    style: GoogleFonts.inter(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF64748B),
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -2305,6 +2415,79 @@ class _AdminScreenState extends State<AdminScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _FloatingMarqueeText extends StatefulWidget {
+  final String text;
+  final TextStyle style;
+
+  const _FloatingMarqueeText({
+    required this.text,
+    required this.style,
+  });
+
+  @override
+  State<_FloatingMarqueeText> createState() => _FloatingMarqueeTextState();
+}
+
+class _FloatingMarqueeTextState extends State<_FloatingMarqueeText> {
+  final ScrollController _scrollController = ScrollController();
+  bool _isAnimating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _startLoop());
+  }
+
+  @override
+  void didUpdateWidget(covariant _FloatingMarqueeText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text && _scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
+  Future<void> _startLoop() async {
+    if (_isAnimating) return;
+    _isAnimating = true;
+    while (mounted) {
+      await Future.delayed(const Duration(seconds: 2));
+      if (!mounted || !_scrollController.hasClients) continue;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent > 2) {
+        final durationMs = (maxExtent * 28).clamp(1200, 6000).toInt();
+        await _scrollController.animateTo(
+          maxExtent,
+          duration: Duration(milliseconds: durationMs),
+          curve: Curves.linear,
+        );
+        await Future.delayed(const Duration(seconds: 1));
+        if (!mounted || !_scrollController.hasClients) continue;
+        await _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 600),
+          curve: Curves.easeOut,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      controller: _scrollController,
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Text(widget.text, maxLines: 1, style: widget.style),
     );
   }
 }
