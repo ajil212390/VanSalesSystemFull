@@ -649,23 +649,37 @@ class ApiService {
   }) async {
     try {
       final uri = Uri.parse('$baseUrl/delivery-notes/');
+      final todayStr = DateTime.now().toIso8601String().split('T')[0];
       final res = await http.post(
         uri,
         headers: await _headers(),
         body: jsonEncode({
           'RouteVehicleDriver': allocationId,
           'GodownId': godownId,
+          'godown_id': godownId,
+          'DeliveryDate': todayStr,
           'lines': lines,
           'Remarks': remarks ?? '',
         }),
       ).timeout(requestTimeout);
-      final data = jsonDecode(res.body);
+
+      dynamic data;
+      try {
+        data = jsonDecode(res.body);
+      } catch (_) {
+        data = null;
+      }
+
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        return {'success': true, 'data': data};
+        return {'success': true, 'data': data is Map ? data : {}};
+      }
+      String msg = 'Failed to allocate stock (HTTP ${res.statusCode})';
+      if (data is Map) {
+        msg = (data['detail'] ?? data['message'] ?? data.values.join(', ')).toString();
       }
       return {
         'success': false,
-        'message': data['detail'] ?? data['message'] ?? (data is Map ? data.values.join(', ') : 'Failed to allocate stock'),
+        'message': msg,
       };
     } catch (e) {
       return {'success': false, 'message': 'Network error creating delivery note: $e'};

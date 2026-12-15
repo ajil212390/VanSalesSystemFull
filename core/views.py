@@ -7322,6 +7322,9 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 }, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            safe_sync_sequence('DeliveryNote', 'DeliveryNoteId')
+            safe_sync_sequence('DeliveryNoteLine', 'DeliveryNoteLineId')
+            safe_sync_sequence('StockMovement', 'StockMovementId')
             # 1. Generate DeliveryNoteNo
             last_dn = DeliveryNote.objects.order_by('-DeliveryNoteId').first()
             next_num = (last_dn.DeliveryNoteId + 1) if last_dn else 1

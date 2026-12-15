@@ -25,7 +25,7 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
 
   final TextEditingController _productSearchController = TextEditingController();
   String _productQuery = '';
-  String _selectedCategory = 'All';
+  String _selectedCategory = 'Cylinders';
   final TextEditingController _remarksController = TextEditingController();
 
   @override
@@ -663,7 +663,7 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
         'ProductId': e.key,
         'UnitId': safeInt(item['UnitId']) > 0 ? safeInt(item['UnitId']) : 1,
         'Quantity': e.value,
-        'Rate': item['SalesPrice'] ?? 0,
+        'Rate': item['PurchasePrice'] ?? item['SalesPrice'] ?? 0,
       };
     }).toList();
 
@@ -994,7 +994,7 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
                         SingleChildScrollView(
                           scrollDirection: Axis.horizontal,
                           child: Row(
-                            children: ['All', 'Cylinders', 'Other', 'In Stock'].map((cat) {
+                            children: ['Cylinders', 'Other', 'In Stock', 'All'].map((cat) {
                               final isSelected = _selectedCategory == cat;
                               return Padding(
                                 padding: const EdgeInsets.only(right: 8),
