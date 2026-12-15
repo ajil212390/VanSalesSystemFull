@@ -25,6 +25,7 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
 
   final TextEditingController _productSearchController = TextEditingController();
   String _productQuery = '';
+  String _selectedCategory = 'All';
   final TextEditingController _remarksController = TextEditingController();
 
   @override
@@ -76,15 +77,18 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
     final items = await ApiService.getGodownStock(godownId);
     if (!mounted) return;
 
-    // Sort items with available filled stock first, then alphabetically
+    // Sort cylinders first, then items with available filled stock, then alphabetically
     items.sort((a, b) {
+      final aName = (a['ProductName'] ?? '').toString().toLowerCase();
+      final bName = (b['ProductName'] ?? '').toString().toLowerCase();
+      final aIsCyl = aName.contains('cylinder') || aName.contains('lpg') || aName.contains('kg');
+      final bIsCyl = bName.contains('cylinder') || bName.contains('lpg') || bName.contains('kg');
+      if (aIsCyl != bIsCyl) return aIsCyl ? -1 : 1;
       final aAvail = _readAvailableQty(a);
       final bAvail = _readAvailableQty(b);
       if ((aAvail > 0) != (bAvail > 0)) {
         return aAvail > 0 ? -1 : 1;
       }
-      final aName = (a['ProductName'] ?? '').toString();
-      final bName = (b['ProductName'] ?? '').toString();
       return aName.compareTo(bName);
     });
 
@@ -407,20 +411,55 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
 
   Future<void> _editQuantityDialog(int pid, String productName, int currentQty, int maxAvail) async {
     final ctrl = TextEditingController(text: currentQty > 0 ? '$currentQty' : '');
+    final focusNode = FocusNode();
     final quickPresets = [5, 10, 20, maxAvail].where((v) => v > 0 && v <= maxAvail).toSet().toList()..sort();
 
-    final result = await showDialog<int>(
+    final result = await showModalBottomSheet<int>(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: const AnimationStyle(
+        duration: Duration(milliseconds: 280),
+        reverseDuration: Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      ),
+      builder: (ctx) {
+        Future.delayed(const Duration(milliseconds: 140), () {
+          if (ctx.mounted && !focusNode.hasFocus) {
+            focusNode.requestFocus();
+          }
+        });
+        return AnimatedPadding(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              10,
+              20,
+              18 + MediaQuery.of(ctx).padding.bottom,
+            ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFCBD5E1),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
               Row(
                 children: [
                   Container(
@@ -470,7 +509,7 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
               const SizedBox(height: 16),
               TextField(
                 controller: ctrl,
-                autofocus: true,
+                focusNode: focusNode,
                 textAlign: TextAlign.center,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -590,9 +629,13 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
             ],
           ),
         ),
-      ),
+      );
+      },
     );
-    Future.delayed(const Duration(milliseconds: 350), ctrl.dispose);
+    Future.delayed(const Duration(milliseconds: 350), () {
+      ctrl.dispose();
+      focusNode.dispose();
+    });
 
     if (result != null && mounted) {
       setState(() {
@@ -665,11 +708,16 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
     );
 
     final filteredStock = _stockItems.where((item) {
+      final nameLower = (item['ProductName'] ?? '').toString().toLowerCase();
+      final isCyl = nameLower.contains('cylinder') || nameLower.contains('lpg') || nameLower.contains('kg');
+      if (_selectedCategory == 'Cylinders' && !isCyl) return false;
+      if (_selectedCategory == 'Other' && isCyl) return false;
+      if (_selectedCategory == 'In Stock' && _readAvailableQty(item) <= 0) return false;
+
       if (_productQuery.isEmpty) return true;
       final q = _productQuery.toLowerCase();
-      final name = (item['ProductName'] ?? '').toString().toLowerCase();
       final code = (item['ProductCode'] ?? '').toString().toLowerCase();
-      return name.contains(q) || code.contains(q);
+      return nameLower.contains(q) || code.contains(q);
     }).toList();
 
     final totalQty = _qtyByProduct.values.fold<int>(0, (sum, q) => sum + q);
@@ -940,6 +988,47 @@ class _CreateDeliveryNoteScreenState extends State<CreateDeliveryNoteScreen> {
                               borderRadius: BorderRadius.circular(10),
                               borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
                             ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: ['All', 'Cylinders', 'Other', 'In Stock'].map((cat) {
+                              final isSelected = _selectedCategory == cat;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: InkWell(
+                                  onTap: () => setState(() => _selectedCategory = cat),
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 160),
+                                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? const Color(0xFF800020)
+                                          : const Color(0xFFFDF2F4),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? const Color(0xFF800020)
+                                            : const Color(0xFFF5C2CE),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      cat,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isSelected
+                                            ? Colors.white
+                                            : const Color(0xFF800020),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
                           ),
                         ),
                         const SizedBox(height: 10),

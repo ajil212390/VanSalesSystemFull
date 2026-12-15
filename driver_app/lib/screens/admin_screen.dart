@@ -448,6 +448,15 @@ class _AdminScreenState extends State<AdminScreen> {
               'Status': d.active ? 'ACTIVE' : 'IDLE',
             }).toList();
 
+    vanList.sort((a, b) {
+      final aLoad = safeInt(a['TotalCylinders'] ?? a['AllocatedCylinders'] ?? a['BalanceCylinders'] ?? a['cylinders_onboard']);
+      final bLoad = safeInt(b['TotalCylinders'] ?? b['AllocatedCylinders'] ?? b['BalanceCylinders'] ?? b['cylinders_onboard']);
+      final aActive = aLoad > 0 || (a['Status'] ?? '').toString().toUpperCase() == 'LOADED';
+      final bActive = bLoad > 0 || (b['Status'] ?? '').toString().toUpperCase() == 'LOADED';
+      if (aActive != bActive) return aActive ? -1 : 1;
+      return bLoad.compareTo(aLoad);
+    });
+
     return RefreshIndicator(
       onRefresh: _refreshAdminData,
       color: const Color(0xFF800020),
@@ -874,6 +883,15 @@ class _AdminScreenState extends State<AdminScreen> {
               'Phone': d.phone,
             }).toList();
 
+    vanList.sort((a, b) {
+      final aLoad = safeInt(a['TotalCylinders'] ?? a['AllocatedCylinders'] ?? a['BalanceCylinders'] ?? a['cylinders_onboard']);
+      final bLoad = safeInt(b['TotalCylinders'] ?? b['AllocatedCylinders'] ?? b['BalanceCylinders'] ?? b['cylinders_onboard']);
+      final aActive = aLoad > 0 || (a['Status'] ?? '').toString().toUpperCase() == 'LOADED';
+      final bActive = bLoad > 0 || (b['Status'] ?? '').toString().toUpperCase() == 'LOADED';
+      if (aActive != bActive) return aActive ? -1 : 1;
+      return bLoad.compareTo(aLoad);
+    });
+
     final q = _vanSearchQuery.toLowerCase();
     final filteredVanList = vanList.where((van) {
       if (q.isEmpty) return true;
@@ -882,7 +900,21 @@ class _AdminScreenState extends State<AdminScreen> {
       final route = (van['RouteName'] ?? van['route_name'] ?? '').toString().toLowerCase();
       final phone = (van['Phone'] ?? van['DriverPhone'] ?? '').toString().toLowerCase();
       return plate.contains(q) || driver.contains(q) || route.contains(q) || phone.contains(q);
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        final aLoad = safeInt(a['TotalCylinders'] ?? a['AllocatedCylinders'] ?? a['BalanceCylinders']);
+        final bLoad = safeInt(b['TotalCylinders'] ?? b['AllocatedCylinders'] ?? b['BalanceCylinders']);
+        final aHasActivity = aLoad > 0 ||
+            safeInt(a['DeliveredCylinders']) > 0 ||
+            safeInt(a['EmptyCylinders']) > 0 ||
+            (a['Status'] ?? '').toString().toUpperCase() == 'LOADED';
+        final bHasActivity = bLoad > 0 ||
+            safeInt(b['DeliveredCylinders']) > 0 ||
+            safeInt(b['EmptyCylinders']) > 0 ||
+            (b['Status'] ?? '').toString().toUpperCase() == 'LOADED';
+        if (aHasActivity != bHasActivity) return aHasActivity ? -1 : 1;
+        return bLoad.compareTo(aLoad);
+      });
 
     return RefreshIndicator(
       onRefresh: _refreshAdminData,

@@ -600,10 +600,22 @@ export const DeliveryNotesPage: React.FC = () => {
                     <Select
                       label={idx === 0 ? 'Product' : undefined}
                       placeholder="Choose Product"
-                      data={godownStock.map((p: any) => ({
-                        value: String(p.ProductId),
-                        label: p.ProductName
-                      }))}
+                      data={[...godownStock]
+                        .sort((a: any, b: any) => {
+                          const aName = String(a.ProductName || '').toLowerCase();
+                          const bName = String(b.ProductName || '').toLowerCase();
+                          const aIsCyl = aName.includes('cylinder') || aName.includes('lpg') || aName.includes('kg');
+                          const bIsCyl = bName.includes('cylinder') || bName.includes('lpg') || bName.includes('kg');
+                          if (aIsCyl !== bIsCyl) return aIsCyl ? -1 : 1;
+                          const aHasStock = Number(a.AvailableGodownQty || 0) > 0;
+                          const bHasStock = Number(b.AvailableGodownQty || 0) > 0;
+                          if (aHasStock !== bHasStock) return aHasStock ? -1 : 1;
+                          return aName.localeCompare(bName);
+                        })
+                        .map((p: any) => ({
+                          value: String(p.ProductId),
+                          label: p.ProductName
+                        }))}
                       value={line.ProductId > 0 ? String(line.ProductId) : null}
                       onChange={(val) => handleProductChange(idx, val)}
                       searchable
