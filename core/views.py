@@ -7733,7 +7733,8 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 TotalDeliveredQty=total_deliv,
                 TotalEmptyQty=total_empty,
                 Status='PENDING',
-                CompanyId=company_id
+                CompanyId=company_id,
+                GodownId=latest_dn.GodownId if latest_dn else None
             )
 
             # 3. Create SalesLine records and StockMovements
@@ -12350,6 +12351,12 @@ class SalesViewSet(viewsets.ModelViewSet):
             'CustomerLedger', 'ApprovedBy'
         ).prefetch_related('lines__Product', 'lines__Unit', 'edit_history').order_by('-SalesDate', '-SalesId')
 
+        user = getattr(self.request, 'user', None)
+        user_godown_id = getattr(user, 'GodownId', None)
+        user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
+        if user_godown_id and user_role not in ('Administrator', 'Accountant'):
+            qs = qs.filter(GodownId=user_godown_id)
+
         # Exclude pure collection receipts (RCPT- and TREC-), which belong strictly in Receipts (Payment) register
         include_receipts = self.request.query_params.get('include_receipts') == 'true'
         if not include_receipts:
@@ -12409,7 +12416,12 @@ class SalesViewSet(viewsets.ModelViewSet):
 
         # 1. Resolve Dispensing Godown for physical stock movement
         from core.models import Godown
+        user = request.user
+        user_godown_id = getattr(user, 'GodownId', None)
+        user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
         godown_id = data.get('GodownId') or data.get('godown_id')
+        if user_godown_id and user_role not in ('Administrator', 'Accountant'):
+            godown_id = user_godown_id
         g_obj = None
         if godown_id:
             g_obj = Godown.objects.filter(GodownId=godown_id, CompanyId=company_id).first()
@@ -12494,7 +12506,8 @@ class SalesViewSet(viewsets.ModelViewSet):
                 IsApproved=True,
                 ApprovedBy=request.user if request.user.is_authenticated else None,
                 ApprovedAt=timezone.now(),
-                CompanyId=company_id
+                CompanyId=company_id,
+                GodownId=g_obj.GodownId if g_obj else None
             )
 
             is_intra = (not customer or not customer.StateId or customer.StateId in [12, 32])

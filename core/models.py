@@ -578,6 +578,7 @@ class Sales(models.Model):
     EditedAt = models.DateTimeField(null=True, blank=True, db_column='EditedAt')
     EditReason = models.CharField(max_length=500, null=True, blank=True, db_column='EditReason')
     CompanyId = models.BigIntegerField(default=0, db_column='CompanyId')
+    GodownId = models.BigIntegerField(null=True, blank=True, db_column='GodownId')
     FinancialYear = models.ForeignKey(
         FinancialYear,
         on_delete=models.SET_NULL,

@@ -33,6 +33,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
+import { useAuthStore } from '../store/authStore';
 import { DateInputDDMMYY } from '../components/DateInputDDMMYY';
 
 interface SaleLineItem {
@@ -51,13 +52,26 @@ export const SalesFormPage: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
   const isEditing = Boolean(id);
   const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const role = (user?.role || '').toLowerCase();
+  const isUnscopedRole = !role || role.includes('admin') || role.includes('accountant');
+  const userGodownId = user?.godown_id || user?.GodownId;
+  const isGodownLocked = Boolean(userGodownId && !isUnscopedRole);
 
   const [salesDate, setSalesDate] = useState<string>(
     new Date().toISOString().split('T')[0]
   );
   const [invoiceNo, setInvoiceNo] = useState<string>('');
   const [routeId, setRouteId] = useState<string>('');
-  const [godownId, setGodownId] = useState<string>('1');
+  const [godownId, setGodownId] = useState<string>(
+    isGodownLocked && userGodownId ? String(userGodownId) : '1'
+  );
+
+  useEffect(() => {
+    if (!isEditing && isGodownLocked && userGodownId) {
+      setGodownId(String(userGodownId));
+    }
+  }, [isEditing, isGodownLocked, userGodownId]);
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [selectedConnectionPackage, setSelectedConnectionPackage] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<string>('CASH');
@@ -711,12 +725,16 @@ export const SalesFormPage: React.FC = () => {
 
               <Select
                 label="Dispensing Godown"
-                data={godowns.map((g: any) => ({
+                data={(isGodownLocked
+                  ? godowns.filter((g: any) => Number(g.GodownId) === Number(userGodownId))
+                  : godowns
+                ).map((g: any) => ({
                   value: String(g.GodownId),
                   label: `${g.GodownName}${g.IsCentral ? ' (Central)' : ''}`,
                 }))}
                 value={godownId}
                 onChange={(val) => val && setGodownId(val)}
+                disabled={isGodownLocked}
                 required
               />
 

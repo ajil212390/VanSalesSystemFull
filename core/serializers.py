@@ -1598,6 +1598,7 @@ class SalesSerializer(serializers.ModelSerializer):
             'approved_by_name',
             'ApprovedAt',
             'CompanyId',
+            'GodownId',
             'CreatedAt',
             'UpdatedAt',
             'lines',
