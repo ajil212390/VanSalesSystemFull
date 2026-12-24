@@ -2359,7 +2359,7 @@ export const EndAllocationsPage: React.FC = () => {
         title="Delete Adjustment Receipt"
         confirmLabel="Delete"
         confirmColor="red"
-        message={
+        description={
           deleteAdjConfirm ? (
             <Stack gap="xs">
               <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
