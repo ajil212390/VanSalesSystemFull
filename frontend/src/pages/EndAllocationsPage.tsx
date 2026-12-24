@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Text,
@@ -97,6 +97,20 @@ export interface ShiftSaleItem {
   edit_history?: ShiftSaleEdit[];
 }
 
+interface ShiftAdjustmentItem {
+  PaymentId: number;
+  ReceiptNo: string;
+  CustomerLedgerId?: number;
+  CustomerName: string;
+  PaymentMethod: string;
+  CashAmount: number;
+  BankAmount: number;
+  Amount: number;
+  Notes?: string;
+  Status?: string;
+  CreatedAt?: string;
+}
+
 interface EndRouteDriverItem {
   EndRouteDriverId: number;
   ShiftDate: string;
@@ -115,6 +129,7 @@ interface EndRouteDriverItem {
   CreatedAt: string;
   lines?: EndRouteDriverLineItem[];
   sales?: ShiftSaleItem[];
+  adjustments?: ShiftAdjustmentItem[];
   total_loaded?: number;
   total_delivered?: number;
   total_filled?: number;
@@ -154,6 +169,15 @@ export const EndAllocationsPage: React.FC = () => {
   const [adjustedBank, setAdjustedBank] = useState<number>(0);
   const [adjustedExpenses, setAdjustedExpenses] = useState<number>(0);
   const [adjustedRemarks, setAdjustedRemarks] = useState<string>('');
+
+  // Settled Shift Manage / Adjustment Entry State
+  const [isManageOpen, setIsManageOpen] = useState(false);
+  const [adjCustomerId, setAdjCustomerId] = useState<string | null>(null);
+  const [adjPaymentMethod, setAdjPaymentMethod] = useState<'CASH' | 'BANK' | 'SPLIT'>('CASH');
+  const [adjAmount, setAdjAmount] = useState<number | ''>('');
+  const [adjCashAmount, setAdjCashAmount] = useState<number | ''>('');
+  const [adjBankAmount, setAdjBankAmount] = useState<number | ''>('');
+  const [adjNotes, setAdjNotes] = useState<string>('');
 
   // Date Filter & Sort State (matching other screens)
   type DateFilterType = 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom';
@@ -359,6 +383,110 @@ export const EndAllocationsPage: React.FC = () => {
         message: err.response?.data?.message || err.message || 'Could not approve settlement.',
         color: 'red' });
     } });
+
+  // Fetch Customer Ledgers for Adjustment Entry
+  const { data: ledgers = [] } = useQuery<any[]>({
+    queryKey: ['ledgers'],
+    queryFn: async () => {
+      const res = await apiClient.get('/ledgers/');
+      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
+    },
+  });
+
+  const customerOptions = useMemo(() => {
+    const debtors = ledgers.filter((l: any) => {
+      const gName = (l.group_name || l.GroupName || '').toLowerCase();
+      const gid = Number(l.GroupId ?? l.Group ?? 0);
+      return gid === 21 || gName.includes('debtor') || gName.includes('customer');
+    });
+    return debtors.map((c: any) => ({
+      value: String(c.LedgerId),
+      label: `${c.LedgerName}${c.Mobile ? ` (${c.Mobile})` : ''}`,
+    }));
+  }, [ledgers]);
+
+  // Keep selectedItem synced with latest endRouteDrivers after mutations
+  useEffect(() => {
+    if (!selectedItem) return;
+    const latest = endRouteDrivers.find((d) => d.EndRouteDriverId === selectedItem.EndRouteDriverId);
+    if (latest) {
+      setSelectedItem(latest);
+    }
+  }, [endRouteDrivers]);
+
+  const addAdjustmentMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedItem) throw new Error('No shift selected.');
+      if (!adjCustomerId) throw new Error('Please select a customer.');
+      const payload: any = {
+        customer_id: Number(adjCustomerId),
+        payment_method: adjPaymentMethod,
+        notes: adjNotes.trim(),
+      };
+      if (adjPaymentMethod === 'SPLIT') {
+        payload.cash_amount = Number(adjCashAmount) || 0;
+        payload.bank_amount = Number(adjBankAmount) || 0;
+        payload.amount = payload.cash_amount + payload.bank_amount;
+      } else {
+        payload.amount = Number(adjAmount) || 0;
+      }
+      const res = await apiClient.post(
+        `/end-route-drivers/${selectedItem.EndRouteDriverId}/add-adjustment/`,
+        payload
+      );
+      return res.data;
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ['end-route-drivers'] });
+      queryClient.invalidateQueries({ queryKey: ['payments'] });
+      queryClient.invalidateQueries({ queryKey: ['ledgers'] });
+      queryClient.invalidateQueries({ queryKey: ['vouchers'] });
+      setAdjCustomerId(null);
+      setAdjAmount('');
+      setAdjCashAmount('');
+      setAdjBankAmount('');
+      setAdjNotes('');
+      notifications.show({
+        title: 'Adjustment Posted',
+        message: `Receipt ${data?.ReceiptNo || ''} posted to customer ledger & shift collections.`,
+        color: 'burgundy',
+      });
+    },
+    onError: (err: any) => {
+      notifications.show({
+        title: 'Adjustment Failed',
+        message: err.response?.data?.detail || err.message || 'Could not post adjustment receipt.',
+        color: 'red',
+      });
+    },
+  });
+
+  const deleteAdjustmentMutation = useMutation({
+    mutationFn: async ({ shiftId, paymentId }: { shiftId: number; paymentId: number }) => {
+      const res = await apiClient.delete(
+        `/end-route-drivers/${shiftId}/delete-adjustment/?payment_id=${paymentId}`
+      );
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['end-route-drivers'] });
+      queryClient.invalidateQueries({ queryKey: ['payments'] });
+      queryClient.invalidateQueries({ queryKey: ['ledgers'] });
+      queryClient.invalidateQueries({ queryKey: ['vouchers'] });
+      notifications.show({
+        title: 'Adjustment Deleted',
+        message: 'Adjustment receipt and ledger entries have been reversed.',
+        color: 'burgundy',
+      });
+    },
+    onError: (err: any) => {
+      notifications.show({
+        title: 'Delete Failed',
+        message: err.response?.data?.detail || 'Could not delete adjustment receipt.',
+        color: 'red',
+      });
+    },
+  });
 
   // Data filtered strictly by Date (connected to the date filter toggle)
   const dateFilteredData = useMemo(() => {
@@ -904,16 +1032,135 @@ export const EndAllocationsPage: React.FC = () => {
                     {isEditMode ? 'Done Editing' : 'Edit Settlement Details'}
                   </Button>
                 )}
+                {selectedItem.Status?.toUpperCase() === 'SETTLED' && (
+                  <Button
+                    size="xs"
+                    variant={isManageOpen ? 'filled' : 'outline'}
+                    color="burgundy"
+                    radius="sm"
+                    leftSection={isManageOpen ? <IconX size={14} /> : <IconPencil size={14} />}
+                    onClick={() => setIsManageOpen(!isManageOpen)}
+                  >
+                    {isManageOpen ? 'Close Manage' : 'Manage'}
+                  </Button>
+                )}
                 <CloseButton
                   size="md"
                   onClick={() => {
                     setIsDetailOpen(false);
                     setSelectedItem(null);
                     setIsEditMode(false);
+                    setIsManageOpen(false);
                   }}
                 />
               </Group>
             </Group>
+
+            {/* Adjustment Entry Panel (when Manage is clicked on a Settled shift) */}
+            {isManageOpen && selectedItem.Status?.toUpperCase() === 'SETTLED' && (
+              <Paper
+                p="md"
+                mb="md"
+                radius="sm"
+                withBorder
+                style={{ backgroundColor: '#fdf2f4', borderColor: '#f5c2ce' }}
+              >
+                <Group justify="space-between" align="center" mb="xs">
+                  <Text size="xs" fw={800} c="#800020" tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                    Adjustment Entry
+                  </Text>
+                  <Badge size="xs" variant="light" color="burgundy">
+                    Auto-posts Receipt & Updates Ledger
+                  </Badge>
+                </Group>
+
+                <SimpleGrid cols={{ base: 1, sm: 2, md: 5 }} spacing="xs" style={{ alignItems: 'flex-end' }}>
+                  <TextInput
+                    label="Route Allocation (RVD)"
+                    size="xs"
+                    readOnly
+                    value={`${selectedItem.vehicle_number} • ${selectedItem.route_name} (RVD-${selectedItem.RouteVehicleDriver})`}
+                    styles={{
+                      input: { backgroundColor: '#f8fafc', fontWeight: 600, color: '#334155' },
+                    }}
+                  />
+
+                  <Select
+                    label="Customer"
+                    size="xs"
+                    placeholder="Select customer..."
+                    searchable
+                    clearable
+                    data={customerOptions}
+                    value={adjCustomerId}
+                    onChange={(val) => setAdjCustomerId(val ? String(val) : null)}
+                  />
+
+                  <Select
+                    label="Payment Method"
+                    size="xs"
+                    data={[
+                      { value: 'CASH', label: 'Cash' },
+                      { value: 'BANK', label: 'Bank / UPI' },
+                      { value: 'SPLIT', label: 'Split (Cash + Bank)' },
+                    ]}
+                    value={adjPaymentMethod}
+                    onChange={(val) => setAdjPaymentMethod((val as 'CASH' | 'BANK' | 'SPLIT') || 'CASH')}
+                  />
+
+                  {adjPaymentMethod === 'SPLIT' ? (
+                    <Group gap="xs" grow>
+                      <NumberInput
+                        label="Cash (₹)"
+                        size="xs"
+                        min={0}
+                        hideControls
+                        placeholder="0"
+                        value={adjCashAmount}
+                        onChange={(v) => setAdjCashAmount(v === '' ? '' : Number(v))}
+                      />
+                      <NumberInput
+                        label="Bank (₹)"
+                        size="xs"
+                        min={0}
+                        hideControls
+                        placeholder="0"
+                        value={adjBankAmount}
+                        onChange={(v) => setAdjBankAmount(v === '' ? '' : Number(v))}
+                      />
+                    </Group>
+                  ) : (
+                    <NumberInput
+                      label="Amount (₹)"
+                      size="xs"
+                      min={0}
+                      hideControls
+                      placeholder="0.00"
+                      value={adjAmount}
+                      onChange={(v) => setAdjAmount(v === '' ? '' : Number(v))}
+                    />
+                  )}
+
+                  <Button
+                    size="xs"
+                    color="burgundy"
+                    loading={addAdjustmentMutation.isPending}
+                    onClick={() => addAdjustmentMutation.mutate()}
+                    leftSection={<IconCheck size={14} />}
+                  >
+                    Post
+                  </Button>
+                </SimpleGrid>
+
+                <TextInput
+                  mt="xs"
+                  size="xs"
+                  placeholder="Optional adjustment note / reason..."
+                  value={adjNotes}
+                  onChange={(e) => setAdjNotes(e.currentTarget.value)}
+                />
+              </Paper>
+            )}
 
             <Stack gap="md">
               {isEditMode && (
@@ -1254,6 +1501,80 @@ export const EndAllocationsPage: React.FC = () => {
                   </Paper>
                 )}
               </Stack>
+
+              {/* Adjusted Receipts Section (Post-Settlement Adjustments) */}
+              {(selectedItem.adjustments && selectedItem.adjustments.length > 0) && (
+                <Stack gap="xs">
+                  <Group justify="space-between" align="center">
+                    <Text size="xs" fw={700} c="#800020" tt="uppercase" style={{ letterSpacing: '0.5px' }}>
+                      Adjusted ({selectedItem.adjustments.length})
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      Post-settlement receipts posted to customer ledgers
+                    </Text>
+                  </Group>
+
+                  <Paper radius="sm" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#f5c2ce', overflow: 'hidden' }}>
+                    <Table verticalSpacing="xs" horizontalSpacing="sm" highlightOnHover>
+                      <Table.Thead style={{ backgroundColor: '#fdf2f4' }}>
+                        <Table.Tr>
+                          <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 700, textTransform: 'uppercase' }}>Receipt #</Table.Th>
+                          <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 700, textTransform: 'uppercase' }}>Customer</Table.Th>
+                          <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 700, textTransform: 'uppercase' }}>Payment Mode</Table.Th>
+                          <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 700, textTransform: 'uppercase', textAlign: 'right' }}>Amount</Table.Th>
+                          <Table.Th style={{ fontSize: 11, color: '#800020', fontWeight: 700, textTransform: 'uppercase', textAlign: 'center', width: 64 }}>Action</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {selectedItem.adjustments.map((adj) => (
+                          <Table.Tr key={adj.PaymentId}>
+                            <Table.Td>
+                              <Text size="xs" fw={700} c="#800020">{adj.ReceiptNo}</Text>
+                              <Text size="10px" c="dimmed">Approved Receipt</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text size="xs" fw={600} c="#0f172a">{adj.CustomerName}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Badge size="xs" variant="light" color="gray" radius="sm">
+                                {adj.PaymentMethod}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td style={{ textAlign: 'right' }}>
+                              <Text size="xs" fw={700} c="#0f172a">
+                                ₹{Number(adj.Amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              </Text>
+                              {adj.PaymentMethod === 'Split' && (
+                                <Text size="10px" c="dimmed">
+                                  Cash: ₹{adj.CashAmount} • Bank: ₹{adj.BankAmount}
+                                </Text>
+                              )}
+                            </Table.Td>
+                            <Table.Td style={{ textAlign: 'center' }}>
+                              <Tooltip label="Delete Adjustment Receipt" withArrow>
+                                <ActionIcon
+                                  size="sm"
+                                  variant="subtle"
+                                  color="red"
+                                  loading={deleteAdjustmentMutation.isPending}
+                                  onClick={() =>
+                                    deleteAdjustmentMutation.mutate({
+                                      shiftId: selectedItem.EndRouteDriverId,
+                                      paymentId: adj.PaymentId,
+                                    })
+                                  }
+                                >
+                                  <IconTrash size={15} />
+                                </ActionIcon>
+                              </Tooltip>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </Paper>
+                </Stack>
+              )}
 
               {/* Trip Sales & Invoices with Edit History */}
               <Stack gap="xs">

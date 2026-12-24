@@ -10858,6 +10858,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                     'edit_history': edits,
                 })
 
+            adjustments_data = []
             for sp in shift_standalone_pmts:
                 sp_ref = sp.ReferenceNumber or sp.PaymentNo or f"TREC-{sp.PaymentId}"
                 sp_c = 0.0
@@ -10870,6 +10871,22 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                         sp_c += float(spl.Amount or 0)
                 sp_total = float(sp.Amount or (sp_c + sp_u))
                 c_name = sp.PartyLedger.LedgerName if sp.PartyLedger else 'Direct Customer'
+                p_mode_label = 'Split' if (sp_c > 0 and sp_u > 0) else ('Bank / UPI' if sp_u > 0 else 'Cash')
+                if '[SHIFT_ADJ]' in (sp.Narration or ''):
+                    adjustments_data.append({
+                        'PaymentId': sp.PaymentId,
+                        'ReceiptNo': sp.PaymentNo or sp_ref,
+                        'CustomerLedgerId': sp.PartyLedger_id,
+                        'CustomerName': c_name,
+                        'PaymentMethod': p_mode_label,
+                        'CashAmount': sp_c,
+                        'BankAmount': sp_u,
+                        'Amount': sp_total,
+                        'Notes': sp.Narration or '',
+                        'Status': sp.Status or 'APPROVED',
+                        'CreatedAt': sp.CreatedAt.isoformat() if sp.CreatedAt else None,
+                    })
+                    continue
                 sales_data.append({
                     'SalesId': None,
                     'InvoiceNo': sp_ref,
@@ -10928,9 +10945,201 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 'total_empty': total_empty,
                 'lines': list(prod_map.values()),
                 'sales': sales_data,
+                'adjustments': adjustments_data,
             })
 
         return Response(items)
+
+    @action(detail=True, methods=['post'], url_path='add-adjustment')
+    def add_adjustment(self, request, pk=None):
+        ensure_payment_columns()
+        company_id = getattr(request.user, 'CompanyId', 1) or 1
+        dn = DeliveryNote.objects.filter(
+            DeliveryNoteId=pk,
+            CompanyId=company_id
+        ).select_related('RouteVehicleDriver__PaymentGroup__BankLedger').first()
+        if not dn:
+            return Response({'detail': 'End allocation record not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        data = request.data
+        party_id = data.get('customer_id') or data.get('PartyLedgerId') or data.get('CustomerLedgerId')
+        party = Ledger.objects.filter(LedgerId=party_id).select_related('Group').first() if party_id else None
+        if not party:
+            return Response({'detail': 'Please select a valid customer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        pm_raw = str(data.get('payment_method') or data.get('PaymentMethod') or 'CASH').strip().upper()
+        try:
+            amount = Decimal(str(data.get('amount') or 0))
+        except Exception:
+            amount = Decimal('0.00')
+
+        cash_amt = Decimal('0.00')
+        bank_amt = Decimal('0.00')
+        if pm_raw == 'SPLIT':
+            try:
+                cash_amt = Decimal(str(data.get('cash_amount') or 0))
+                bank_amt = Decimal(str(data.get('bank_amount') or 0))
+            except Exception:
+                return Response({'detail': 'Invalid split cash/bank amounts.'}, status=status.HTTP_400_BAD_REQUEST)
+            if cash_amt < 0 or bank_amt < 0 or (cash_amt + bank_amt) <= 0:
+                return Response({'detail': 'Cash and Bank split amounts must be greater than 0.'}, status=status.HTTP_400_BAD_REQUEST)
+            if amount <= 0:
+                amount = cash_amt + bank_amt
+            elif (cash_amt + bank_amt) != amount:
+                amount = cash_amt + bank_amt
+        else:
+            if amount <= 0:
+                return Response({'detail': 'Amount must be greater than 0.'}, status=status.HTTP_400_BAD_REQUEST)
+            if 'BANK' in pm_raw or 'UPI' in pm_raw or 'ONLINE' in pm_raw:
+                bank_amt = amount
+            else:
+                cash_amt = amount
+
+        notes = str(data.get('notes') or data.get('Notes') or '').strip()
+        narr = f"[SHIFT_ADJ] Shift Adjustment Receipt ({dn.DeliveryNoteNo} | RVD:{dn.RouteVehicleDriver_id})"
+        if notes:
+            narr = f"{narr} | {notes}"
+
+        cash_led = (
+            Ledger.objects.filter(LedgerId=24).first()
+            or Ledger.objects.filter(CompanyId=company_id, Group_id=16).first()
+            or Ledger.objects.filter(CompanyId=company_id, Group__GroupName__icontains='Cash').first()
+        )
+        rvd_bank = (
+            dn.RouteVehicleDriver.PaymentGroup.BankLedger
+            if (dn.RouteVehicleDriver and dn.RouteVehicleDriver.PaymentGroup and dn.RouteVehicleDriver.PaymentGroup.BankLedger)
+            else None
+        )
+        bank_led = (
+            rvd_bank
+            or Ledger.objects.filter(LedgerId=56).first()
+            or Ledger.objects.filter(CompanyId=company_id, Group_id=17).first()
+            or Ledger.objects.filter(CompanyId=company_id, Group__GroupName__icontains='Bank').first()
+            or cash_led
+        )
+
+        with transaction.atomic():
+            safe_sync_sequence('Payment', 'PaymentId')
+            safe_sync_sequence('PaymentLine', 'PaymentLineId')
+            safe_sync_sequence('BillwiseAllocation', 'BillwiseAllocationId')
+
+            rec_no = get_next_receipt_number()
+            payment = Payment.objects.create(
+                PartyLedger=party,
+                Amount=amount,
+                Narration=narr,
+                PaymentNo=rec_no,
+                ReferenceNumber=None,
+                Status='APPROVED',
+                DeliveryNoteId=dn.DeliveryNoteId,
+                GodownId=dn.GodownId or 1,
+            )
+
+            created_lines = []
+            line_no = 1
+            if cash_amt > 0:
+                created_lines.append(
+                    PaymentLine.objects.create(
+                        Payment=payment,
+                        LineNo=line_no,
+                        PaymentMode='Cash',
+                        Ledger=cash_led or party,
+                        Amount=cash_amt,
+                        Narration=narr,
+                    )
+                )
+                line_no += 1
+            if bank_amt > 0:
+                created_lines.append(
+                    PaymentLine.objects.create(
+                        Payment=payment,
+                        LineNo=line_no,
+                        PaymentMode='Bank',
+                        Ledger=bank_led or party,
+                        Amount=bank_amt,
+                        Narration=narr,
+                    )
+                )
+
+            allocate_receipt_to_pending_bills_or_advance(payment, company_id, update_sales_paid=False)
+            alloc_instances = [
+                (ba, ba.BillType, ba.BillReference, ba.AllocatedAmount)
+                for ba in BillwiseAllocation.objects.filter(
+                    ReferenceTable__in=['Receipt', 'Payment'],
+                    ReferenceId=payment.PaymentId,
+                )
+            ]
+
+            PaymentViewSet()._post_voucher_for_payment(
+                payment=payment,
+                party=party,
+                amount=amount,
+                created_lines=created_lines,
+                alloc_instances=alloc_instances,
+                company_id=company_id,
+                custom_payment_date=date.today(),
+                narration=narr,
+                is_customer_receipt=True,
+            )
+
+        return Response({
+            'PaymentId': payment.PaymentId,
+            'ReceiptNo': payment.PaymentNo,
+            'CustomerLedgerId': party.LedgerId,
+            'CustomerName': party.LedgerName,
+            'PaymentMethod': 'Split' if (cash_amt > 0 and bank_amt > 0) else ('Bank / UPI' if bank_amt > 0 else 'Cash'),
+            'CashAmount': float(cash_amt),
+            'BankAmount': float(bank_amt),
+            'Amount': float(amount),
+            'Notes': payment.Narration,
+            'Status': payment.Status,
+            'CreatedAt': payment.CreatedAt.isoformat() if payment.CreatedAt else None,
+        }, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['delete'], url_path='delete-adjustment')
+    def delete_adjustment(self, request, pk=None):
+        company_id = getattr(request.user, 'CompanyId', 1) or 1
+        payment_id = request.query_params.get('payment_id') or request.data.get('payment_id')
+        if not payment_id:
+            return Response({'detail': 'payment_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        pmt = Payment.objects.filter(
+            PaymentId=payment_id,
+            DeliveryNoteId=pk,
+            Narration__icontains='[SHIFT_ADJ]'
+        ).first()
+        if not pmt:
+            return Response({'detail': 'Adjustment receipt not found for this shift.'}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            party_id = pmt.PartyLedger_id
+            payment_ledger_ids = list(pmt.lines.values_list('Ledger_id', flat=True))
+            line_ids = list(pmt.lines.values_list('PaymentLineId', flat=True))
+
+            advances = CustomerAdvance.objects.filter(Payment=pmt)
+            for adv in advances:
+                adv.adjustments.all().delete()
+            advances.delete()
+
+            vouchers = Voucher.objects.filter(
+                Q(ReferenceTable__in=['Payment', 'Receipt'], ReferenceId=pmt.PaymentId) |
+                Q(VoucherNo__in=[f"REC-VCH-{pmt.PaymentId}", f"PAY-VCH-{pmt.PaymentId}"])
+            )
+            for v in vouchers:
+                v.lines.all().delete()
+            vouchers.delete()
+
+            BillwiseAllocation.objects.filter(
+                Q(ReferenceTable__in=['Receipt', 'Payment'], ReferenceId=pmt.PaymentId) |
+                Q(ReferenceTable='PaymentLine', ReferenceId__in=line_ids)
+            ).delete()
+
+            pmt.lines.all().delete()
+            pmt.delete()
+
+            sync_ledger_balances(party_id, *payment_ledger_ids)
+
+        return Response({'deleted': True, 'payment_id': int(payment_id)}, status=status.HTTP_200_OK)
 
     def destroy(self, request, *args, **kwargs):
         pk = kwargs.get('pk')
