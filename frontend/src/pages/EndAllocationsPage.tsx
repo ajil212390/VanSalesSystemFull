@@ -178,6 +178,7 @@ export const EndAllocationsPage: React.FC = () => {
   const [adjCashAmount, setAdjCashAmount] = useState<number | ''>('');
   const [adjBankAmount, setAdjBankAmount] = useState<number | ''>('');
   const [adjNotes, setAdjNotes] = useState<string>('');
+  const [deleteAdjConfirm, setDeleteAdjConfirm] = useState<{ shiftId: number; adj: ShiftAdjustmentItem } | null>(null);
 
   // Date Filter & Sort State (matching other screens)
   type DateFilterType = 'all' | 'today' | 'yesterday' | 'this_week' | 'this_month' | 'custom';
@@ -1557,11 +1558,11 @@ export const EndAllocationsPage: React.FC = () => {
                                   size="sm"
                                   variant="subtle"
                                   color="red"
-                                  loading={deleteAdjustmentMutation.isPending}
+                                  loading={deleteAdjustmentMutation.isPending && deleteAdjConfirm?.adj.PaymentId === adj.PaymentId}
                                   onClick={() =>
-                                    deleteAdjustmentMutation.mutate({
+                                    setDeleteAdjConfirm({
                                       shiftId: selectedItem.EndRouteDriverId,
-                                      paymentId: adj.PaymentId,
+                                      adj,
                                     })
                                   }
                                 >
@@ -2348,6 +2349,43 @@ export const EndAllocationsPage: React.FC = () => {
           if (deleteConfirmItem) {
             deleteMutation.mutate(deleteConfirmItem.EndRouteDriverId, {
               onSettled: () => setDeleteConfirmItem(null) });
+          }
+        }}
+      />
+
+      <DeleteConfirmModal
+        opened={!!deleteAdjConfirm}
+        onClose={() => setDeleteAdjConfirm(null)}
+        title="Delete Adjustment Receipt"
+        confirmLabel="Delete"
+        confirmColor="red"
+        message={
+          deleteAdjConfirm ? (
+            <Stack gap="xs">
+              <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
+                Are you sure you want to delete adjustment receipt{' '}
+                <strong style={{ color: '#800020' }}>{deleteAdjConfirm.adj.ReceiptNo}</strong> for{' '}
+                <strong style={{ color: '#0f172a' }}>{deleteAdjConfirm.adj.CustomerName}</strong> (₹
+                {Number(deleteAdjConfirm.adj.Amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })})?
+              </Text>
+              <Text size="xs" c="dimmed">
+                This will reverse the receipt from the customer ledger and update shift collections.
+              </Text>
+            </Stack>
+          ) : undefined
+        }
+        loading={deleteAdjustmentMutation.isPending}
+        onConfirm={() => {
+          if (deleteAdjConfirm) {
+            deleteAdjustmentMutation.mutate(
+              {
+                shiftId: deleteAdjConfirm.shiftId,
+                paymentId: deleteAdjConfirm.adj.PaymentId,
+              },
+              {
+                onSettled: () => setDeleteAdjConfirm(null),
+              }
+            );
           }
         }}
       />
