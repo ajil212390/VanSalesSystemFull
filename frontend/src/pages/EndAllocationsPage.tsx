@@ -446,6 +446,7 @@ export const EndAllocationsPage: React.FC = () => {
       setAdjCashAmount('');
       setAdjBankAmount('');
       setAdjNotes('');
+      setIsManageOpen(false);
       notifications.show({
         title: 'Adjustment Posted',
         message: `Receipt ${data?.ReceiptNo || ''} posted to customer ledger & shift collections.`,
