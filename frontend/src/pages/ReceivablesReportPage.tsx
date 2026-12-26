@@ -19,7 +19,6 @@ import {
   Divider,
   Box,
   Checkbox,
-  NumberInput,
   SegmentedControl,
   Skeleton,
 } from '@mantine/core';
@@ -84,33 +83,6 @@ export const ReceivablesReportPage: React.FC = () => {
   const [stmtFromDate, setStmtFromDate] = useState('');
   const [stmtToDate, setStmtToDate] = useState('');
   const [stmtSearch, setStmtSearch] = useState('');
-
-  // Quick edit delivery frequency modal
-  const [termModalOpen, setTermModalOpen] = useState(false);
-  const [editingTermDays, setEditingTermDays] = useState<number>(15);
-
-  const handleSaveMovementTerm = async () => {
-    if (!selectedCustomer) return;
-    try {
-      await apiClient.patch(`/ledgers/${selectedCustomer.id}/`, {
-        DeliveryFrequencyDays: editingTermDays,
-      });
-      setSelectedCustomer((prev: any) => ({ ...prev, deliveryFrequency: editingTermDays }));
-      queryClient.invalidateQueries({ queryKey: ['ledgers'] });
-      notifications.show({
-        title: 'Delivery Frequency Updated',
-        message: `${selectedCustomer.name}'s refill frequency set to every ${editingTermDays} days.`,
-        color: 'teal',
-      });
-      setTermModalOpen(false);
-    } catch {
-      notifications.show({
-        title: 'Error',
-        message: 'Failed to update delivery frequency.',
-        color: 'red',
-      });
-    }
-  };
 
   // Helper: compute last delivery date and next expected delivery date for a customer
   const getDeliverySchedule = (customerId: number, frequencyDays: number) => {
@@ -752,20 +724,9 @@ export const ReceivablesReportPage: React.FC = () => {
               <Text size="xs" fw={700} c="#64748b" tt="uppercase" style={{ letterSpacing: '0.4px', fontSize: 11 }}>
                 Contact Details
               </Text>
-              <Tooltip label="Click to edit delivery frequency" withArrow position="top">
-                <Badge
-                  variant="light"
-                  color="burgundy"
-                  size="xs"
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => {
-                    setEditingTermDays(selectedCustomer.deliveryFrequency || 15);
-                    setTermModalOpen(true);
-                  }}
-                >
-                  Every {selectedCustomer.deliveryFrequency || 15} Days ✎
-                </Badge>
-              </Tooltip>
+              <Badge variant="light" color="burgundy" size="xs">
+                Every {selectedCustomer.deliveryFrequency || 15} Days
+              </Badge>
             </Group>
             <Text fw={700} style={{ color: '#0f172a', fontSize: 18, marginTop: 4 }}>
               {selectedCustomer.phone}
@@ -1800,46 +1761,6 @@ export const ReceivablesReportPage: React.FC = () => {
             )}
           </Stack>
         )}
-      </Modal>
-      {/* ── Delivery Frequency Edit Modal ── */}
-      <Modal
-        opened={termModalOpen}
-        onClose={() => setTermModalOpen(false)}
-        title={
-          <Group gap="xs">
-            <IconRefresh size={18} color="#800020" />
-            <Text fw={700} style={{ color: '#800020' }}>
-              Customer Delivery Frequency
-            </Text>
-          </Group>
-        }
-        size="sm"
-        radius="md"
-      >
-        <Stack gap="md">
-          <Text size="sm" c="#475569">
-            Set the refill / delivery frequency (cycle) for <b>{selectedCustomer?.name}</b>:
-          </Text>
-          <NumberInput
-            label="Delivery Frequency (Days)"
-            description="How often this customer typically orders a refill (e.g. every 7 days = weekly, every 30 days = monthly)"
-            min={1}
-            max={365}
-            value={editingTermDays}
-            onChange={(val) => setEditingTermDays(Number(val) || 15)}
-          />
-          <Text size="xs" c="dimmed">
-            Next Expected Delivery = Last Delivery Date + Frequency Days
-          </Text>
-          <Group justify="flex-end" gap="sm">
-            <Button variant="default" size="sm" onClick={() => setTermModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button color="burgundy" size="sm" onClick={handleSaveMovementTerm}>
-              Save Frequency
-            </Button>
-          </Group>
-        </Stack>
       </Modal>
     </Stack>
   );
