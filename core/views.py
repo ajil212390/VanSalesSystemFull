@@ -11204,19 +11204,20 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_200_OK,
             )
 
-        # Approved End Allocation: Full purge of Delivery Note, Stock Movements, Sales, Receipts, Expenses & Vouchers
+        # Approved End Allocation: Revert settlement back to PENDING_APPROVAL (Pending Verification)
+        # Reverses godown unload stock movements, accounting vouchers, and receipt approvals,
+        # while keeping the Delivery Note, morning load, driver sales, receipts, and expenses intact.
         with transaction.atomic():
             dn_id = dn.DeliveryNoteId
             rvd_id = dn.RouteVehicleDriver_id
             dn_created_at = dn.CreatedAt
             dn_delivery_date = dn.DeliveryDate
 
-            # 1. Remove all stock movements for this Delivery Note (loads + unloads + cross-depot transfers)
+            # 1. Remove only settlement unload/return stock movements & cross-depot transfers (keep morning DELIVERY_NOTE load)
             StockMovement.objects.filter(
                 CompanyId=company_id,
                 ReferenceId=dn_id,
                 TransactionType__in=[
-                    'DELIVERY_NOTE',
                     'VAN_UNLOAD_FULL',
                     'GODOWN_RETURN_FULL',
                     'VAN_UNLOAD_EMPTY',
@@ -11300,32 +11301,26 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 if s.SalesNo:
                     sale_refs.add(str(s.SalesNo).strip())
 
-            # 3. Remove Sale StockMovements, Sale Vouchers, and SHIFT-VCH
+            # 3. Remove Sale Vouchers & SHIFT-VCH and revert Sales back to PENDING (keep Sales & StockMovements)
             if sale_ids:
-                StockMovement.objects.filter(
-                    CompanyId=company_id,
-                    ReferenceId__in=sale_ids,
-                    TransactionType__in=['SALE', 'SALES', 'EMPTY_RETURN']
-                ).delete()
-            if sale_refs:
-                StockMovement.objects.filter(
-                    CompanyId=company_id,
-                    TransactionNo__in=list(sale_refs),
-                    TransactionType__in=['SALE', 'SALES', 'EMPTY_RETURN']
-                ).delete()
-
-            vouchers = Voucher.objects.filter(CompanyId=company_id, ReferenceTable='Sales', ReferenceId__in=sale_ids)
-            for v in vouchers:
-                v.lines.all().delete()
-            vouchers.delete()
+                vouchers = Voucher.objects.filter(CompanyId=company_id, ReferenceTable='Sales', ReferenceId__in=sale_ids)
+                for v in vouchers:
+                    v.lines.all().delete()
+                vouchers.delete()
+                Sales.objects.filter(SalesId__in=sale_ids).update(
+                    IsApproved=False,
+                    Status='PENDING',
+                    ApprovedBy=None,
+                    ApprovedAt=None,
+                )
 
             shift_vchs = Voucher.objects.filter(CompanyId=company_id, VoucherNo=f"SHIFT-VCH-{dn_id}")
             for sv in shift_vchs:
                 sv.lines.all().delete()
             shift_vchs.delete()
 
-            # 4. Collect and delete all Payments (spot-sale REC- + route TREC-/REC-) and their Vouchers
-            pmt_ids_to_delete = set(
+            # 4. Collect shift Payments (receipts) and RouteExpense settlement payments
+            pmt_ids_for_shift = set(
                 Payment.objects.filter(DeliveryNoteId=dn_id).values_list('PaymentId', flat=True)
             )
             if rvd_id:
@@ -11334,22 +11329,23 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                     rvd_pmts = rvd_pmts.filter(CreatedAt__gte=dn_created_at)
                 if next_dn and next_dn.CreatedAt:
                     rvd_pmts = rvd_pmts.filter(CreatedAt__lt=next_dn.CreatedAt)
-                pmt_ids_to_delete.update(rvd_pmts.values_list('PaymentId', flat=True))
+                pmt_ids_for_shift.update(rvd_pmts.values_list('PaymentId', flat=True))
 
             if sale_refs:
                 alloc_pmt_ids = BillwiseAllocation.objects.filter(
                     ReferenceTable__in=['Receipt', 'Payment'],
                     BillReference__in=list(sale_refs)
                 ).values_list('ReferenceId', flat=True)
-                pmt_ids_to_delete.update(pid for pid in alloc_pmt_ids if pid)
+                pmt_ids_for_shift.update(pid for pid in alloc_pmt_ids if pid)
 
             for sid in sale_ids:
                 auto_pmts = Payment.objects.filter(
                     Narration__icontains=f"Auto-receipt for Sale #{sid}"
                 ).values_list('PaymentId', flat=True)
-                pmt_ids_to_delete.update(auto_pmts)
+                pmt_ids_for_shift.update(auto_pmts)
 
-            # 5. Delete RouteExpenses & any linked Payment/Voucher for this shift
+            # Unlink RouteExpenses and collect their settlement EXP-PAY payments for deletion (keep RouteExpense rows)
+            exp_pmt_ids = set()
             exp_qs = RouteExpense.objects.filter(
                 CompanyId=company_id,
                 RouteVehicleDriver_id=rvd_id,
@@ -11363,53 +11359,67 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
 
             for exp in exp_qs:
                 if exp.Payment_id:
-                    pmt_ids_to_delete.add(exp.Payment_id)
+                    exp_pmt_ids.add(exp.Payment_id)
                     exp.Payment = None
                     exp.save(update_fields=['Payment'])
-            exp_qs.delete()
 
-            if pmt_ids_to_delete:
-                pmts_to_del = list(
-                    Payment.objects.filter(PaymentId__in=list(pmt_ids_to_delete)).prefetch_related('lines__Ledger')
+            all_pmt_ids = pmt_ids_for_shift | exp_pmt_ids
+            if all_pmt_ids:
+                pmts_list = list(
+                    Payment.objects.filter(PaymentId__in=list(all_pmt_ids)).prefetch_related('lines__Ledger')
                 )
-                for pmt in pmts_to_del:
+                adj_pmt_ids = []
+                revert_pmt_ids = []
+                for pmt in pmts_list:
                     if pmt.PartyLedger_id:
                         affected_ledgers.add(pmt.PartyLedger_id)
                     for pl in pmt.lines.all():
                         if pl.Ledger_id:
                             affected_ledgers.add(pl.Ledger_id)
+                    if pmt.PaymentId in exp_pmt_ids or '[SHIFT_ADJ]' in (pmt.Narration or ''):
+                        adj_pmt_ids.append(pmt.PaymentId)
+                    else:
+                        revert_pmt_ids.append(pmt.PaymentId)
 
+                # Delete accounting Vouchers for all shift payments & expense payments
                 pmt_vchs = Voucher.objects.filter(
-                    ReferenceTable__in=['Payment', 'Receipt'],
-                    ReferenceId__in=list(pmt_ids_to_delete)
+                    Q(ReferenceTable__in=['Payment', 'Receipt'], ReferenceId__in=list(all_pmt_ids)) |
+                    Q(VoucherNo__in=[f"REC-VCH-{pid}" for pid in all_pmt_ids] + [f"EXP-PAY-{pid}" for pid in exp_pmt_ids])
                 )
                 for pv in pmt_vchs:
                     pv.lines.all().delete()
                 pmt_vchs.delete()
 
-                BillwiseAllocation.objects.filter(
-                    ReferenceTable__in=['Receipt', 'Payment'],
-                    ReferenceId__in=list(pmt_ids_to_delete)
-                ).delete()
-                CustomerAdvance.objects.filter(Payment_id__in=list(pmt_ids_to_delete)).delete()
-                PaymentLine.objects.filter(Payment_id__in=list(pmt_ids_to_delete)).delete()
-                Payment.objects.filter(PaymentId__in=list(pmt_ids_to_delete)).delete()
+                # Delete settlement-only payments (expense payments & post-settlement adjustment receipts)
+                if adj_pmt_ids:
+                    BillwiseAllocation.objects.filter(
+                        ReferenceTable__in=['Receipt', 'Payment'],
+                        ReferenceId__in=adj_pmt_ids
+                    ).delete()
+                    CustomerAdvance.objects.filter(Payment_id__in=adj_pmt_ids).delete()
+                    PaymentLine.objects.filter(Payment_id__in=adj_pmt_ids).delete()
+                    Payment.objects.filter(PaymentId__in=adj_pmt_ids).delete()
 
-            # 6. Delete Sales lines, edit history, and Sales records themselves
-            if sale_ids:
-                SaleEditHistory.objects.filter(Sales_id__in=sale_ids).delete()
-                SalesLine.objects.filter(Sales_id__in=sale_ids).delete()
-                Sales.objects.filter(SalesId__in=sale_ids).delete()
+                # Revert driver receipts back to PENDING (remove REC- PaymentNo, keep TREC- ReferenceNumber & lines)
+                if revert_pmt_ids:
+                    CustomerAdvance.objects.filter(Payment_id__in=revert_pmt_ids).delete()
+                    Payment.objects.filter(PaymentId__in=revert_pmt_ids).update(
+                        Status='PENDING',
+                        PaymentNo=None,
+                    )
 
-            # 7. Delete the Delivery Note itself (as if never created)
-            dn.lines.all().delete()
-            dn.delete()
+            # 5. Revert Delivery Note status back to PENDING_APPROVAL
+            dn.Status = 'PENDING_APPROVAL'
+            dn.save(update_fields=['Status'])
 
-            # 8. Re-sync all affected ledger balances
+            # 6. Re-sync all affected ledger balances
             sync_ledger_balances(*affected_ledgers)
 
         return Response(
-            {'deleted': True, 'message': 'Approved end allocation and all associated records permanently deleted.'},
+            {
+                'reverted_to': 'PENDING_APPROVAL',
+                'message': 'Approved end allocation reverted back to Pending Verification.',
+            },
             status=status.HTTP_200_OK,
         )
 

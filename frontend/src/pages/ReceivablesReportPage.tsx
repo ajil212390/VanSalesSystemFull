@@ -283,9 +283,12 @@ export const ReceivablesReportPage: React.FC = () => {
         const opDebit = openingType === 'DR' ? openingBal : -openingBal;
         const receivable = opDebit + totalBilled - totalReceived;
 
-        // Empty stock tracking & holding calculation
+        // Empty stock tracking & holding calculation (approved/completed sales only)
         const custAllSales = sales.filter(
-          (s: any) => Number(s.CustomerLedger) === l.LedgerId && s.Status !== 'CANCELLED'
+          (s: any) =>
+            Number(s.CustomerLedger) === l.LedgerId &&
+            s.Status !== 'CANCELLED' &&
+            (s.IsApproved === true || s.is_approved === true || s.Status === 'COMPLETED')
         );
         const deliveredCylinders = custAllSales.reduce((acc: number, s: any) => acc + Number(s.TotalDeliveredQty || s.total_delivered_qty || 0), 0);
         const returnedEmptyCylinders = custAllSales.reduce((acc: number, s: any) => acc + Number(s.TotalEmptyQty || s.total_empty_qty || 0), 0);
@@ -294,9 +297,9 @@ export const ReceivablesReportPage: React.FC = () => {
         const isEmptyLimitExceeded = emptyStockLimit > 0 && heldEmptyCylinders > emptyStockLimit;
         const excessEmptyCylinders = Math.max(0, heldEmptyCylinders - emptyStockLimit);
 
-        // 1. Delivery Cycle (Refill Frequency) Overdue
-        const custLastSale = sales
-          .filter((s: any) => Number(s.CustomerLedger) === l.LedgerId && s.Status !== 'CANCELLED' && s.SalesDate)
+        // 1. Delivery Cycle (Refill Frequency) Overdue (approved/completed sales only)
+        const custLastSale = custAllSales
+          .filter((s: any) => s.SalesDate)
           .sort((a: any, b: any) => b.SalesDate.localeCompare(a.SalesDate))[0];
         const lastPurchaseDate = custLastSale?.SalesDate || null;
         const deliveryFrequency = Number(l.DeliveryFrequencyDays || l.CreditPeriodDays || 15);
@@ -318,7 +321,7 @@ export const ReceivablesReportPage: React.FC = () => {
         const creditPeriodDays = Number(l.CreditPeriodDays || 0);
         let isBillOverdue = false;
         let billOverdueDays = 0;
-        if (receivable > 0) {
+        if (receivable > 0.01) {
           if (creditPeriodDays > 0 && custLastSale?.SalesDate) {
             const billDueDate = new Date(custLastSale.SalesDate);
             billDueDate.setDate(billDueDate.getDate() + creditPeriodDays);
@@ -328,7 +331,7 @@ export const ReceivablesReportPage: React.FC = () => {
               isBillOverdue = true;
               billOverdueDays = Math.ceil((today.getTime() - billDueDate.getTime()) / (1000 * 60 * 60 * 24));
             }
-          } else if (creditPeriodDays === 0 && receivable > 0) {
+          } else if (creditPeriodDays === 0) {
             isBillOverdue = true;
             if (custLastSale?.SalesDate) {
               const sDate = new Date(custLastSale.SalesDate);
@@ -756,11 +759,11 @@ export const ReceivablesReportPage: React.FC = () => {
                   size="xs"
                   style={{ cursor: 'pointer' }}
                   onClick={() => {
-                    setEditingTermDays(selectedCustomer.creditPeriod || 15);
+                    setEditingTermDays(selectedCustomer.deliveryFrequency || 15);
                     setTermModalOpen(true);
                   }}
                 >
-                  Every {selectedCustomer.creditPeriod || 15} Days ✎
+                  Every {selectedCustomer.deliveryFrequency || 15} Days ✎
                 </Badge>
               </Tooltip>
             </Group>
@@ -797,7 +800,7 @@ export const ReceivablesReportPage: React.FC = () => {
 
           {/* Delivery Schedule Card */}
           {(() => {
-            const freq = selectedCustomer.creditPeriod || 15;
+            const freq = selectedCustomer.deliveryFrequency || 15;
             const schedule = getDeliverySchedule(selectedCustomer.id, freq);
             const statusColor = schedule.status === 'overdue' ? '#800020' : schedule.status === 'due-today' ? '#92400e' : '#475569';
             const statusBg = schedule.status === 'overdue' ? '#fdf2f4' : schedule.status === 'due-today' ? '#fffbeb' : '#f8fafc';
@@ -1079,7 +1082,11 @@ export const ReceivablesReportPage: React.FC = () => {
               size="lg"
               radius="md"
               loading={isFetching}
-              onClick={() => refetchLedgers()}
+              onClick={() => {
+                refetchLedgers();
+                queryClient.invalidateQueries({ queryKey: ['sales'] });
+                queryClient.invalidateQueries({ queryKey: ['payments'] });
+              }}
               style={{ borderColor: '#cbd5e1' }}
             >
               <IconRefresh size={18} color="#475569" />

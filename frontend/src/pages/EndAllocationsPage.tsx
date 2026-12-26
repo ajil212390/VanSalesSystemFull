@@ -315,12 +315,21 @@ export const EndAllocationsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['ledgers'] });
       setIsDetailOpen(false);
       setSelectedItem(null);
-      const isReverted = data?.reverted_to === 'LOADED';
+      const isRevertedToVan = data?.reverted_to === 'LOADED';
+      const isRevertedToPending = data?.reverted_to === 'PENDING_APPROVAL';
       notifications.show({
-        title: isReverted ? 'Reverted to Van' : 'Record Deleted',
-        message: data?.message || (isReverted
-          ? 'Shift reverted back to active state on the van.'
-          : 'Approved end allocation and all associated records permanently deleted.'),
+        title: isRevertedToVan
+          ? 'Reverted to Van'
+          : isRevertedToPending
+          ? 'Reverted to Pending'
+          : 'Record Deleted',
+        message:
+          data?.message ||
+          (isRevertedToVan
+            ? 'Shift reverted back to active state on the van.'
+            : isRevertedToPending
+            ? 'Approved end allocation reverted back to Pending Verification.'
+            : 'End allocation action completed.'),
         color: 'burgundy',
       });
     },
@@ -2306,12 +2315,12 @@ export const EndAllocationsPage: React.FC = () => {
         title={
           deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
             ? 'Revert Shift to Van'
-            : 'Delete Approved End Allocation'
+            : 'Revert Approved End Allocation'
         }
         confirmLabel={
           deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
             ? 'Revert to Van'
-            : 'Delete'
+            : 'Revert to Pending'
         }
         confirmColor={
           deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
@@ -2334,12 +2343,11 @@ export const EndAllocationsPage: React.FC = () => {
             ) : (
               <Stack gap="xs">
                 <Text size="sm" fw={700} c="#800020" style={{ lineHeight: 1.5 }}>
-                  Are you sure you want to delete this record?
+                  Revert this approved shift back to Pending Verification?
                 </Text>
                 <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
-                 Invoices and receipts are already synced to Accounts. Proceeding will permanently delete all data associated with this record.
+                  All posted accounting vouchers, godown return stock movements, and receipt approvals for this shift will be reversed, while the driver&apos;s sales, receipts, expenses, and morning van load stay intact under Pending Verification.
                 </Text>
-                
               </Stack>
             )
           ) : undefined

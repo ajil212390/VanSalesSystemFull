@@ -52,6 +52,8 @@ import {
   IconScale,
   IconCheck,
   IconArrowRight,
+  IconClock,
+  IconCoins,
 } from '@tabler/icons-react';
 
 import { useDisclosure, useMediaQuery } from '@mantine/hooks';
@@ -60,6 +62,12 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
 import { apiClient } from '../api/client';
 import { ErrorBoundary } from './ErrorBoundary';
+import {
+  computeCustomerAlerts,
+  getReadNotificationMap,
+  markNotificationRead,
+  markAllNotificationsRead,
+} from '../utils/customerNotifications';
 
 interface NavSubItem {
   label: string;
@@ -133,7 +141,66 @@ export const AppLayout: React.FC = () => {
   }, [receiptNotes]);
 
   const pendingReceiptNotesCount = pendingReceiptNotes.length;
-  const totalAlertsCount = pendingEndRoutes.length + pendingReceiptNotesCount;
+
+  // Customer Delivery Frequency & Credit Days Alerts (24h TTL + Mark as Read)
+  const [readNotifMap, setReadNotifMap] = useState<Record<string, number>>(() => getReadNotificationMap());
+  const [notifTick, setNotifTick] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNotifTick((t) => t + 1), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const { data: notifLedgers = [] } = useQuery<any[]>({
+    queryKey: ['ledgers'],
+    queryFn: async () => {
+      const res = await apiClient.get('/ledgers/');
+      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
+    },
+    enabled: isAdmin || isManager,
+    refetchInterval: 60000,
+  });
+
+  const { data: notifSales = [] } = useQuery<any[]>({
+    queryKey: ['sales'],
+    queryFn: async () => {
+      const res = await apiClient.get('/sales/');
+      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
+    },
+    enabled: isAdmin || isManager,
+    refetchInterval: 60000,
+  });
+
+  const { data: notifPayments = [] } = useQuery<any[]>({
+    queryKey: ['payments'],
+    queryFn: async () => {
+      const res = await apiClient.get('/payments/');
+      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
+    },
+    enabled: isAdmin || isManager,
+    refetchInterval: 60000,
+  });
+
+  const customerAlerts = useMemo(() => {
+    if (!isAdmin && !isManager) return [];
+    return computeCustomerAlerts(notifLedgers, notifSales, notifPayments, readNotifMap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, isManager, notifLedgers, notifSales, notifPayments, readNotifMap, notifTick]);
+
+  const customerAlertsCount = customerAlerts.length;
+  const totalAlertsCount = pendingEndRoutes.length + pendingReceiptNotesCount + customerAlertsCount;
+
+  const handleMarkOneRead = (e: React.MouseEvent, id: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setReadNotifMap(markNotificationRead(id));
+  };
+
+  const handleMarkAllCustomerRead = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setReadNotifMap(markAllNotificationsRead(customerAlerts.map((a) => a.id)));
+  };
 
   const handleLogout = () => {
     logout();
@@ -802,6 +869,121 @@ export const AppLayout: React.FC = () => {
                       </Box>
                     )}
 
+                    {/* 3. Customer Delivery Frequency & Credit Days Alerts */}
+                    {customerAlertsCount > 0 && (
+                      <Box mb="md">
+                        <Group justify="space-between" align="center" px="xs" py={4} mb={6}>
+                          <Group gap={6}>
+                            <IconClock size={15} color="#800020" />
+                            <Text size="11px" fw={800} c="#800020" tt="uppercase" style={{ letterSpacing: '0.4px' }}>
+                              Delivery &amp; Credit Reminders ({customerAlertsCount})
+                            </Text>
+                          </Group>
+                          <Button
+                            variant="subtle"
+                            color="burgundy"
+                            size="compact-xs"
+                            onClick={handleMarkAllCustomerRead}
+                            styles={{ root: { fontSize: 10, fontWeight: 700, height: 20, padding: '0 6px' } }}
+                          >
+                            Mark all read
+                          </Button>
+                        </Group>
+
+                        {customerAlerts.slice(0, 12).map((alert) => {
+                          const isOverdue = alert.daysOffset < 0;
+                          const isToday = alert.daysOffset === 0;
+                          const bgColor = isOverdue ? '#fdf2f4' : isToday ? '#fff7ed' : '#fffbeb';
+                          const borderColor = isOverdue ? '#fecdd3' : isToday ? '#fed7aa' : '#fde68a';
+                          const accentColor = isOverdue ? '#800020' : isToday ? '#9a3412' : '#92400e';
+                          const badgeLabel = alert.category === 'delivery' ? 'Refill' : 'Credit';
+
+                          return (
+                            <Box
+                              key={alert.id}
+                              onClick={() => navigate('/receivables')}
+                              style={{
+                                cursor: 'pointer',
+                                borderRadius: 10,
+                                padding: '9px 11px',
+                                marginBottom: 6,
+                                backgroundColor: bgColor,
+                                border: `1px solid ${borderColor}`,
+                                transition: 'all 150ms ease',
+                              }}
+                            >
+                              <Stack gap={3}>
+                                <Group justify="space-between" align="center" wrap="nowrap">
+                                  <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0 }}>
+                                    {alert.category === 'delivery' ? (
+                                      <IconTruckDelivery size={14} color={accentColor} />
+                                    ) : (
+                                      <IconCoins size={14} color={accentColor} />
+                                    )}
+                                    <Text size="xs" fw={800} style={{ color: accentColor }} truncate>
+                                      {alert.title}
+                                    </Text>
+                                    <Badge
+                                      size="xs"
+                                      variant="outline"
+                                      styles={{
+                                        root: {
+                                          fontSize: 9.5,
+                                          height: 17,
+                                          borderColor,
+                                          color: accentColor,
+                                          fontWeight: 700,
+                                          flexShrink: 0,
+                                        },
+                                      }}
+                                    >
+                                      {badgeLabel}
+                                    </Badge>
+                                  </Group>
+
+                                  <Tooltip label="Mark as read (dismiss)" withArrow position="left">
+                                    <ActionIcon
+                                      size="xs"
+                                      variant="subtle"
+                                      color="gray"
+                                      onClick={(e) => handleMarkOneRead(e, alert.id)}
+                                      style={{ flexShrink: 0 }}
+                                    >
+                                      <IconCheck size={14} color={accentColor} />
+                                    </ActionIcon>
+                                  </Tooltip>
+                                </Group>
+
+                                <Text size="11.5px" c="#334155" style={{ lineHeight: 1.35 }}>
+                                  {alert.message}
+                                </Text>
+
+                                <Group justify="space-between" align="center" mt={2}>
+                                  <Text size="10px" c="#64748b" fw={600}>
+                                    {alert.phone ? `📞 ${alert.phone}` : 'Auto-clears in 24h'}
+                                  </Text>
+                                  <Text
+                                    size="10.5px"
+                                    fw={700}
+                                    c={accentColor}
+                                    onClick={(e) => handleMarkOneRead(e, alert.id)}
+                                    style={{ cursor: 'pointer', textDecoration: 'underline' }}
+                                  >
+                                    Mark as read
+                                  </Text>
+                                </Group>
+                              </Stack>
+                            </Box>
+                          );
+                        })}
+                        {customerAlertsCount > 12 && (
+                          <Text size="11px" c="dimmed" ta="center" py={4}>
+                            +{customerAlertsCount - 12} more reminders — open Receivables to view all
+                          </Text>
+                        )}
+                      </Box>
+                    )}
+
                     {/* Empty State */}
                     {totalAlertsCount === 0 && (
                       <Box px="lg" py="xl" style={{ textAlign: 'center' }}>
@@ -825,7 +1007,7 @@ export const AppLayout: React.FC = () => {
                           All Caught Up!
                         </Text>
                         <Text size="xs" c="dimmed" mt={3} style={{ maxWidth: 280, margin: '4px auto 0' }}>
-                          No pending shift returns or stock receipts requiring review right now.
+                          No pending shift returns, stock receipts, or customer reminders right now.
                         </Text>
                       </Box>
                     )}
@@ -834,6 +1016,19 @@ export const AppLayout: React.FC = () => {
                   {/* Notification Footer Action Bar */}
                   <Box p="xs" style={{ backgroundColor: '#f8fafc', borderTop: '1px solid #f1f5f9' }}>
                     <Group grow gap="xs">
+                      {customerAlertsCount > 0 && (
+                        <Button
+                          component={Link}
+                          to="/receivables"
+                          variant="light"
+                          color="burgundy"
+                          size="xs"
+                          leftSection={<IconCoins size={14} />}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32 } }}
+                        >
+                          Receivables ({customerAlertsCount})
+                        </Button>
+                      )}
                       {pendingReceiptNotesCount > 0 && (
                         <Button
                           component={Link}
