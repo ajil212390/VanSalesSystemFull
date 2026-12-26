@@ -655,23 +655,18 @@ export const PaymentFormPage: React.FC = () => {
         throw new Error('Please add at least one Particular row with a Ledger and Amount.');
       }
 
-      // Collect all allocations across all rows
-      const allAllocations = validRows.flatMap((r) =>
+      const mapRowAllocations = (r: (typeof validRows)[number]) =>
         r.allocations.map((a) => ({
           BillType: a.BillType || (a.BillReference === 'OPENING' || a.PurchaseId === 0 ? 'OPENING' : 'PURCHASE'),
           BillReference: a.BillReference,
           BillDate: a.BillDate,
           AllocationType: 'Against Reference',
           AllocatedAmount: a.AllocatedAmount,
-        }))
-      );
+        }));
 
-      // Primary party ledger (first row's ledger)
-      const primaryPartyId = Number(validRows[0].ledgerId);
-
-      const payload = {
-        PartyLedgerId: primaryPartyId,
-        Amount: voucherTotals.totalAmount,
+      const buildPayload = (partyId: number, amount: number, allocs: ReturnType<typeof mapRowAllocations>) => ({
+        PartyLedgerId: partyId,
+        Amount: amount,
         Narration: notes.trim() || '',
         PaymentLedgerId: Number(bankOrCashLedgerId),
         PaymentMode: autoPaymentMode,
@@ -684,20 +679,34 @@ export const PaymentFormPage: React.FC = () => {
             LineNo: 1,
             PaymentMode: autoPaymentMode,
             LedgerId: Number(bankOrCashLedgerId),
-            Amount: voucherTotals.totalAmount,
+            Amount: amount,
             Narration: notes.trim() || '',
-            allocations: allAllocations,
+            allocations: allocs,
           },
         ],
-        allocations: allAllocations,
-      };
+        allocations: allocs,
+      });
 
       if (isEditing && id) {
-        const res = await apiClient.put(`/payments/${id}/`, payload);
+        const distinctPartyIds = new Set(validRows.map((r) => Number(r.ledgerId)));
+        if (distinctPartyIds.size > 1) {
+          throw new Error('Cannot save multiple different parties in one edited payment. Please keep one party here and create a new payment for the other party.');
+        }
+        const allAllocations = validRows.flatMap(mapRowAllocations);
+        const primaryPartyId = Number(validRows[0].ledgerId);
+        const res = await apiClient.put(`/payments/${id}/`, buildPayload(primaryPartyId, voucherTotals.totalAmount, allAllocations));
         return res.data;
       } else {
-        const res = await apiClient.post('/payments/', payload);
-        return res.data;
+        // Save each Particular row as its own Payment voucher so every party is debited accurately
+        const results = [];
+        for (const r of validRows) {
+          const rowPartyId = Number(r.ledgerId);
+          const rowAmount = Number(r.amount);
+          const rowAllocs = mapRowAllocations(r);
+          const res = await apiClient.post('/payments/', buildPayload(rowPartyId, rowAmount, rowAllocs));
+          results.push(res.data);
+        }
+        return results[results.length - 1];
       }
     },
     onSuccess: () => {

@@ -44,11 +44,16 @@ class _AddDeliveryScreenState extends State<AddDeliveryScreen> {
     super.dispose();
   }
 
+  bool _isSubmittingDelivery = false;
+
   Future<void> _submitDelivery(AppState state, {bool autoShareWhatsApp = false}) async {
+    if (_isSubmittingDelivery) return;
     if (state.isShiftLocked || state.endShiftStatus.toUpperCase() != 'ACTIVE') {
       AppToast.error(context, 'Shift ended. Awaiting approval or new load allocation.');
       return;
     }
+    _isSubmittingDelivery = true;
+    try {
 
     final isEmptiesOnly = state.totalCylinders == 0 && state.totalOtherDeliveryCount == 0 && state.totalEmpties > 0;
     final isMoneyOnly = _isCollectionOnly || (state.totalCylinders == 0 && state.totalOtherDeliveryCount == 0 && state.totalEmpties == 0);
@@ -96,7 +101,10 @@ class _AddDeliveryScreenState extends State<AddDeliveryScreen> {
     }
 
     // Launch modern half-screen animated submission & PDF preparation modal
-    SuccessScreen.processAndShow(context, state: state, autoShareWhatsApp: autoShareWhatsApp);
+    await SuccessScreen.processAndShow(context, state: state, autoShareWhatsApp: autoShareWhatsApp);
+    } finally {
+      _isSubmittingDelivery = false;
+    }
   }
 
   void _selectOrAddCustomCustomer(AppState state, String name) {

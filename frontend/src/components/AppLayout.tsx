@@ -64,6 +64,7 @@ import { apiClient } from '../api/client';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
   computeCustomerAlerts,
+  computeVehicleExpiryAlerts,
   getReadNotificationMap,
   markNotificationRead,
   markAllNotificationsRead,
@@ -187,8 +188,25 @@ export const AppLayout: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, isManager, notifLedgers, notifSales, notifPayments, readNotifMap, notifTick]);
 
+  const { data: notifVehicles = [] } = useQuery<any[]>({
+    queryKey: ['vehicles'],
+    queryFn: async () => {
+      const res = await apiClient.get('/vehicles/');
+      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
+    },
+    enabled: isAdmin || isManager,
+    refetchInterval: 60000,
+  });
+
+  const vehicleExpiryAlerts = useMemo(() => {
+    if (!isAdmin && !isManager) return [];
+    return computeVehicleExpiryAlerts(notifVehicles, readNotifMap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, isManager, notifVehicles, readNotifMap, notifTick]);
+
   const customerAlertsCount = customerAlerts.length;
-  const totalAlertsCount = pendingEndRoutes.length + pendingReceiptNotesCount + customerAlertsCount;
+  const vehicleAlertsCount = vehicleExpiryAlerts.length;
+  const totalAlertsCount = pendingEndRoutes.length + pendingReceiptNotesCount + customerAlertsCount + vehicleAlertsCount;
 
   const handleMarkOneRead = (e: React.MouseEvent, id: string) => {
     e.preventDefault();
@@ -200,6 +218,12 @@ export const AppLayout: React.FC = () => {
     e.preventDefault();
     e.stopPropagation();
     setReadNotifMap(markAllNotificationsRead(customerAlerts.map((a) => a.id)));
+  };
+
+  const handleMarkAllVehicleRead = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setReadNotifMap(markAllNotificationsRead(vehicleExpiryAlerts.map((a) => a.id)));
   };
 
   const handleLogout = () => {
@@ -984,6 +1008,116 @@ export const AppLayout: React.FC = () => {
                       </Box>
                     )}
 
+                    {/* 4. Vehicle RC / Insurance / Fitness / Pollution Expiry Alerts */}
+                    {vehicleAlertsCount > 0 && (
+                      <Box mb="md">
+                        <Group justify="space-between" align="center" px="xs" py={4} mb={6}>
+                          <Group gap={6}>
+                            <IconTruck size={15} color="#800020" />
+                            <Text size="11px" fw={800} c="#800020" tt="uppercase" style={{ letterSpacing: '0.4px' }}>
+                              Vehicle Renewals &amp; Expiry ({vehicleAlertsCount})
+                            </Text>
+                          </Group>
+                          <Button
+                            variant="subtle"
+                            color="burgundy"
+                            size="compact-xs"
+                            onClick={handleMarkAllVehicleRead}
+                            styles={{ root: { fontSize: 10, fontWeight: 700, height: 20, padding: '0 6px' } }}
+                          >
+                            Mark all read
+                          </Button>
+                        </Group>
+
+                        {vehicleExpiryAlerts.slice(0, 10).map((alert) => {
+                          const isExpired = alert.daysOffset < 0;
+                          const isToday = alert.daysOffset === 0;
+                          const bgColor = isExpired ? '#fdf2f4' : isToday ? '#fff7ed' : '#fffbeb';
+                          const borderColor = isExpired ? '#fecdd3' : isToday ? '#fed7aa' : '#fde68a';
+                          const accentColor = isExpired ? '#800020' : isToday ? '#9a3412' : '#92400e';
+
+                          return (
+                            <Box
+                              key={alert.id}
+                              onClick={() => navigate('/vehicles')}
+                              style={{
+                                cursor: 'pointer',
+                                borderRadius: 10,
+                                padding: '9px 11px',
+                                marginBottom: 6,
+                                backgroundColor: bgColor,
+                                border: `1px solid ${borderColor}`,
+                                transition: 'all 150ms ease',
+                              }}
+                            >
+                              <Stack gap={3}>
+                                <Group justify="space-between" align="center" wrap="nowrap">
+                                  <Group gap={6} align="center" wrap="nowrap" style={{ minWidth: 0 }}>
+                                    <IconTruck size={14} color={accentColor} />
+                                    <Text size="xs" fw={800} style={{ color: accentColor }} truncate>
+                                      {alert.title}
+                                    </Text>
+                                    <Badge
+                                      size="xs"
+                                      variant="outline"
+                                      styles={{
+                                        root: {
+                                          fontSize: 9.5,
+                                          height: 17,
+                                          borderColor,
+                                          color: accentColor,
+                                          fontWeight: 700,
+                                          flexShrink: 0,
+                                        },
+                                      }}
+                                    >
+                                      Vehicle
+                                    </Badge>
+                                  </Group>
+
+                                  <Tooltip label="Mark as read (dismiss)" withArrow position="left">
+                                    <ActionIcon
+                                      size="xs"
+                                      variant="subtle"
+                                      color="gray"
+                                      onClick={(e) => handleMarkOneRead(e, alert.id)}
+                                      style={{ flexShrink: 0 }}
+                                    >
+                                      <IconCheck size={14} color={accentColor} />
+                                    </ActionIcon>
+                                  </Tooltip>
+                                </Group>
+
+                                <Text size="11.5px" c="#334155" style={{ lineHeight: 1.35 }}>
+                                  {alert.message}
+                                </Text>
+
+                                <Group justify="space-between" align="center" mt={2}>
+                                  <Text size="10px" c="#64748b" fw={600}>
+                                    Auto-clears in 24h
+                                  </Text>
+                                  <Text
+                                    size="10.5px"
+                                    fw={700}
+                                    c={accentColor}
+                                    onClick={(e) => handleMarkOneRead(e, alert.id)}
+                                    style={{ cursor: 'pointer', textDecoration: 'underline' }}
+                                  >
+                                    Mark as read
+                                  </Text>
+                                </Group>
+                              </Stack>
+                            </Box>
+                          );
+                        })}
+                        {vehicleAlertsCount > 10 && (
+                          <Text size="11px" c="dimmed" ta="center" py={4}>
+                            +{vehicleAlertsCount - 10} more vehicle alerts — open Vehicles to view all
+                          </Text>
+                        )}
+                      </Box>
+                    )}
+
                     {/* Empty State */}
                     {totalAlertsCount === 0 && (
                       <Box px="lg" py="xl" style={{ textAlign: 'center' }}>
@@ -1016,6 +1150,19 @@ export const AppLayout: React.FC = () => {
                   {/* Notification Footer Action Bar */}
                   <Box p="xs" style={{ backgroundColor: '#f8fafc', borderTop: '1px solid #f1f5f9' }}>
                     <Group grow gap="xs">
+                      {vehicleAlertsCount > 0 && (
+                        <Button
+                          component={Link}
+                          to="/vehicles"
+                          variant="light"
+                          color="burgundy"
+                          size="xs"
+                          leftSection={<IconTruck size={14} />}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32 } }}
+                        >
+                          Vehicles ({vehicleAlertsCount})
+                        </Button>
+                      )}
                       {customerAlertsCount > 0 && (
                         <Button
                           component={Link}

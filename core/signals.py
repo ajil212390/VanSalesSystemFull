@@ -23,7 +23,8 @@ def handle_purchase_deleted(sender, instance, **kwargs):
         # 1. Delete godown stock movements
         deleted_sm, _ = StockMovement.objects.filter(
             Q(TransactionType__iexact='PURCHASE') &
-            (Q(ReferenceId=p_id) | Q(TransactionNo=p_no))
+            (Q(ReferenceId=p_id) | Q(TransactionNo=p_no)),
+            CompanyId=company_id
         ).delete()
         logger.info(f"Deleted {deleted_sm} StockMovement records for Purchase #{p_no} (ID: {p_id}) from Godown.")
 
@@ -31,7 +32,7 @@ def handle_purchase_deleted(sender, instance, **kwargs):
         PurchaseLine.objects.filter(Purchase_id=p_id).delete()
 
         # 3. Clean up vouchers and ledger balances
-        vouchers = Voucher.objects.filter(ReferenceTable='Purchase', ReferenceId=p_id)
+        vouchers = Voucher.objects.filter(CompanyId=company_id, ReferenceTable='Purchase', ReferenceId=p_id)
         affected_ledgers = set()
         if instance.SupplierLedger_id:
             affected_ledgers.add(instance.SupplierLedger_id)
@@ -63,9 +64,11 @@ def handle_delivery_note_deleted(sender, instance, **kwargs):
     try:
         dn_id = instance.DeliveryNoteId
         dn_no = instance.DeliveryNoteNo
+        company_id = instance.CompanyId or 1
         deleted_sm, _ = StockMovement.objects.filter(
-            Q(TransactionType__in=['DELIVERY_NOTE', 'RECEIPT_NOTE', 'RECEIPT_NOTE_RETURN']) &
-            (Q(ReferenceId=dn_id) | Q(TransactionNo=dn_no))
+            Q(TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'DELIVERY_NOTE_IN']) &
+            (Q(ReferenceId=dn_id) | Q(TransactionNo=dn_no)),
+            CompanyId=company_id
         ).delete()
         logger.info(f"Deleted {deleted_sm} StockMovement records for DeliveryNote #{dn_no} (ID: {dn_id}).")
     except Exception as e:
@@ -87,6 +90,7 @@ def handle_sales_deleted(sender, instance, **kwargs):
         # 1. Reverse StockMovement
         StockMovement.objects.filter(
             CompanyId=company_id,
+            TransactionType__in=['SALES', 'VAN_SALE', 'VAN_EMPTY_RETURN', 'SALES_OUT', 'SALES_IN'],
             TransactionNo=t_no
         ).delete()
 

@@ -4,7 +4,11 @@ export type CustomerAlertType =
   | 'delivery_overdue'
   | 'credit_tomorrow'
   | 'credit_today'
-  | 'credit_overdue';
+  | 'credit_overdue'
+  | 'vehicle_due_2d'
+  | 'vehicle_due_1d'
+  | 'vehicle_due_today'
+  | 'vehicle_expired';
 
 export interface CustomerAlert {
   id: string;
@@ -12,11 +16,11 @@ export interface CustomerAlert {
   customerName: string;
   phone: string;
   type: CustomerAlertType;
-  category: 'delivery' | 'credit';
+  category: 'delivery' | 'credit' | 'vehicle';
   title: string;
   message: string;
   dueDate: string; // YYYY-MM-DD
-  daysOffset: number; // 1 = tomorrow, 0 = today, <0 = overdue days
+  daysOffset: number; // 2 = in 2 days, 1 = tomorrow, 0 = today, <0 = overdue/expired days
   amount?: number;
   firstSeenAt: number;
 }
@@ -330,5 +334,125 @@ export function computeCustomerAlerts(
   }
 
   // Sort: overdue first (most urgent), then due today, then due tomorrow
+  return alerts.sort((a, b) => a.daysOffset - b.daysOffset);
+}
+
+const VEHICLE_COMPLIANCE_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'RcExpiryDate', label: 'RC' },
+  { key: 'InsuranceExpiryDate', label: 'Insurance' },
+  { key: 'FitnessExpiryDate', label: 'Fitness' },
+  { key: 'PollutionExpiryDate', label: 'Pollution (PUC)' },
+];
+
+export function computeVehicleExpiryAlerts(
+  vehicles: any[],
+  readMap: Record<string, number>
+): CustomerAlert[] {
+  if (!Array.isArray(vehicles) || vehicles.length === 0) return [];
+
+  const today = toLocalDateMidnight(new Date());
+  const todayISO = formatISODate(today);
+  const now = Date.now();
+
+  const seenMap = readStorageMap(SEEN_STORAGE_KEY);
+  let seenChanged = false;
+  const alerts: CustomerAlert[] = [];
+
+  const maybePush = (alertData: Omit<CustomerAlert, 'firstSeenAt'>) => {
+    if (readMap[alertData.id]) return;
+
+    let firstSeenAt = seenMap[alertData.id];
+    if (!firstSeenAt) {
+      firstSeenAt = now;
+      seenMap[alertData.id] = firstSeenAt;
+      seenChanged = true;
+    }
+
+    if (now - firstSeenAt >= TWENTY_FOUR_HOURS_MS) return;
+    alerts.push({ ...alertData, firstSeenAt });
+  };
+
+  vehicles.forEach((v: any) => {
+    if (v.IsActive === false) return;
+    const vNum = String(v.VehicleNumber || '').trim();
+    const vName = String(v.VehicleName || '').trim();
+    if (vNum.toLowerCase().includes('godown') || vName.toLowerCase().includes('godown')) {
+      return;
+    }
+    const vehicleId = Number(v.VehicleId || v.id || 0);
+    if (!vehicleId) return;
+    const displayName = vNum || vName || `Vehicle #${vehicleId}`;
+
+    VEHICLE_COMPLIANCE_FIELDS.forEach(({ key, label }) => {
+      const rawDate = v[key];
+      if (!rawDate) return;
+      const dateStr = String(rawDate).split('T')[0];
+      const expiryDate = toLocalDateMidnight(dateStr);
+      if (isNaN(expiryDate.getTime())) return;
+
+      const daysUntil = Math.round((expiryDate.getTime() - today.getTime()) / 86400000);
+      const formattedExpiry = formatShortDDMMYYYY(dateStr);
+
+      if (daysUntil === 2) {
+        maybePush({
+          id: `vehicle_due_2d:${vehicleId}:${key}:${todayISO}`,
+          customerId: vehicleId,
+          customerName: displayName,
+          phone: '',
+          type: 'vehicle_due_2d',
+          category: 'vehicle',
+          title: `${label} Expiring in 2 Days`,
+          message: `${displayName} — ${label} expires on ${formattedExpiry}. Please renew soon.`,
+          dueDate: dateStr,
+          daysOffset: 2,
+        });
+      } else if (daysUntil === 1) {
+        maybePush({
+          id: `vehicle_due_1d:${vehicleId}:${key}:${todayISO}`,
+          customerId: vehicleId,
+          customerName: displayName,
+          phone: '',
+          type: 'vehicle_due_1d',
+          category: 'vehicle',
+          title: `${label} Expiring Tomorrow`,
+          message: `${displayName} — ${label} expires tomorrow (${formattedExpiry}).`,
+          dueDate: dateStr,
+          daysOffset: 1,
+        });
+      } else if (daysUntil === 0) {
+        maybePush({
+          id: `vehicle_due_today:${vehicleId}:${key}:${todayISO}`,
+          customerId: vehicleId,
+          customerName: displayName,
+          phone: '',
+          type: 'vehicle_due_today',
+          category: 'vehicle',
+          title: `${label} Expires Today`,
+          message: `${displayName} — ${label} expires today (${formattedExpiry}). Renew immediately.`,
+          dueDate: dateStr,
+          daysOffset: 0,
+        });
+      } else if (daysUntil < 0) {
+        const expiredDays = Math.abs(daysUntil);
+        maybePush({
+          id: `vehicle_expired:${vehicleId}:${key}:${todayISO}`,
+          customerId: vehicleId,
+          customerName: displayName,
+          phone: '',
+          type: 'vehicle_expired',
+          category: 'vehicle',
+          title: `${label} Expired (${expiredDays}d ago)`,
+          message: `${displayName} — ${label} expired on ${formattedExpiry} (${expiredDays} day(s) ago).`,
+          dueDate: dateStr,
+          daysOffset: daysUntil,
+        });
+      }
+    });
+  });
+
+  if (seenChanged) {
+    writeStorageMap(SEEN_STORAGE_KEY, seenMap);
+  }
+
   return alerts.sort((a, b) => a.daysOffset - b.daysOffset);
 }

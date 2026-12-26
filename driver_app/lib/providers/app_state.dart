@@ -1742,7 +1742,7 @@ class AppState extends ChangeNotifier {
         }
         if (pm == 'split') {
           return sum + (o.cashAmount ?? 0.0);
-        } else if (pm == 'cash' || (o.cashAmount != null && o.cashAmount! > 0) || (!pm.contains('upi') && !pm.contains('bank') && o.amount > 0)) {
+        } else if (pm == 'cash' || (o.cashAmount != null && o.cashAmount! > 0) || (!pm.contains('upi') && !pm.contains('bank') && !pm.contains('online') && o.amount > 0)) {
           return sum + (o.cashAmount != null && o.cashAmount! > 0 ? o.cashAmount! : o.amount);
         }
         return sum;

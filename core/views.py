@@ -5626,6 +5626,9 @@ class PaymentViewSet(viewsets.ModelViewSet):
         amount = payment.Amount
 
         with transaction.atomic():
+            payment = Payment.objects.select_for_update().get(pk=payment.pk)
+            if str(payment.Status).upper() == 'APPROVED':
+                return Response({'detail': f'Receipt is already approved ({payment.PaymentNo or payment.PaymentId}).'}, status=status.HTTP_400_BAD_REQUEST)
             rec_no = get_next_receipt_number()
             payment.PaymentNo = rec_no
             payment.Status = 'APPROVED'
@@ -6018,8 +6021,10 @@ class PaymentViewSet(viewsets.ModelViewSet):
 
         # Protect collection receipts connected to an active driver shift that is currently in progress
         if instance.DeliveryNoteId and instance.DeliveryNoteId > 0:
-            from core.models import RouteVehicleDriver
-            active_shift = RouteVehicleDriver.objects.filter(pk=instance.DeliveryNoteId, IsActive=True).first()
+            active_shift = DeliveryNote.objects.filter(
+                pk=instance.DeliveryNoteId,
+                Status__in=['LOADED', 'PENDING_APPROVAL']
+            ).first()
             if active_shift and request.query_params.get('force') != 'true':
                 return Response({'detail': 'Cannot delete collection receipt while driver shift is actively in progress.'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -6050,7 +6055,8 @@ class PaymentViewSet(viewsets.ModelViewSet):
                 # Delete accounting vouchers & lines
                 vouchers = Voucher.objects.filter(
                     Q(ReferenceTable__in=['Payment', 'Receipt'], ReferenceId=instance.PaymentId) |
-                    Q(VoucherNo__in=[f"REC-VCH-{instance.PaymentId}", f"PAY-VCH-{instance.PaymentId}"])
+                    Q(VoucherNo__in=[f"REC-VCH-{instance.PaymentId}", f"PAY-VCH-{instance.PaymentId}"]),
+                    CompanyId=company_id
                 )
                 for v in vouchers:
                     v.lines.all().delete()
@@ -6068,11 +6074,11 @@ class PaymentViewSet(viewsets.ModelViewSet):
                                 s.save(update_fields=['PaidAmount'])
                                 Voucher.objects.filter(CompanyId=company_id, ReferenceTable='Sales', ReferenceId=s.SalesId).delete()
                                 post_sale_voucher(s, company_id)
-                        elif alloc.BillType == 'PURCHASE' or alloc.Purchase_id:
-                            p = alloc.Purchase if alloc.Purchase else Purchase.objects.filter(CompanyId=company_id).filter(
+                        elif alloc.BillType == 'PURCHASE':
+                            p = Purchase.objects.filter(CompanyId=company_id).filter(
                                 Q(PurchaseNo=alloc.BillReference) | Q(InvoiceNo=alloc.BillReference)
                             ).first()
-                            if p:
+                            if p and hasattr(p, 'PaidAmount'):
                                 p.PaidAmount = max(Decimal('0.00'), (p.PaidAmount or Decimal('0.00')) - alloc.AllocatedAmount)
                                 p.save(update_fields=['PaidAmount'])
                     line.allocations.all().delete()
@@ -7541,6 +7547,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             # Delete all associated stock movements strictly for this specific Delivery Note
             StockMovement.objects.filter(
                 CompanyId=instance.CompanyId or 1,
+                TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'DELIVERY_NOTE_IN'],
                 ReferenceId=instance.DeliveryNoteId
             ).delete()
             instance.lines.all().delete()
@@ -9988,35 +9995,35 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                                 Narration=f"Received Empties from {source_name}"
                             )
 
-                    if f_qty > 0:
-                        StockMovement.objects.create(
-                            CompanyId=company_id,
-                            Product=prod,
-                            Unit_id=prod.Unit_id or 1,
-                            RouteVehicleDriverId=source_rvd_id,
-                            TransactionType='RECEIPT_NOTE_RETURN',
-                            ReferenceId=rn.ReceiptNoteId,
-                            ReferenceLineId=line.ReceiptNoteLineId,
-                            TransactionNo=rn.ReceiptNoteNo,
-                            TransactionDate=rn.ReceiptDate,
-                            InQty=Decimal('0.00'),
-                            OutQty=f_qty,
-                            Narration=f"Return Full Cylinders: {rn.ReceiptNoteNo}"
-                        )
-                        StockMovement.objects.create(
-                            CompanyId=company_id,
-                            Product=prod,
-                            Unit_id=prod.Unit_id or 1,
-                            RouteVehicleDriverId=target_godown_rvd_id,
-                            TransactionType='RECEIPT_NOTE_RETURN',
-                            ReferenceId=rn.ReceiptNoteId,
-                            ReferenceLineId=line.ReceiptNoteLineId,
-                            TransactionNo=rn.ReceiptNoteNo,
-                            TransactionDate=rn.ReceiptDate,
-                            InQty=f_qty,
-                            OutQty=Decimal('0.00'),
-                            Narration=f"Received Full Cylinders from {source_name}"
-                        )
+                        if f_qty > 0:
+                            StockMovement.objects.create(
+                                CompanyId=company_id,
+                                Product=prod,
+                                Unit_id=prod.Unit_id or 1,
+                                RouteVehicleDriverId=source_rvd_id,
+                                TransactionType='RECEIPT_NOTE_RETURN',
+                                ReferenceId=rn.ReceiptNoteId,
+                                ReferenceLineId=line.ReceiptNoteLineId,
+                                TransactionNo=rn.ReceiptNoteNo,
+                                TransactionDate=rn.ReceiptDate,
+                                InQty=Decimal('0.00'),
+                                OutQty=f_qty,
+                                Narration=f"Return Full Cylinders: {rn.ReceiptNoteNo}"
+                            )
+                            StockMovement.objects.create(
+                                CompanyId=company_id,
+                                Product=prod,
+                                Unit_id=prod.Unit_id or 1,
+                                RouteVehicleDriverId=target_godown_rvd_id,
+                                TransactionType='RECEIPT_NOTE_RETURN',
+                                ReferenceId=rn.ReceiptNoteId,
+                                ReferenceLineId=line.ReceiptNoteLineId,
+                                TransactionNo=rn.ReceiptNoteNo,
+                                TransactionDate=rn.ReceiptDate,
+                                InQty=f_qty,
+                                OutQty=Decimal('0.00'),
+                                Narration=f"Received Full Cylinders from {source_name}"
+                            )
 
             for oit in other_items:
                 p_id = oit.get('product_id') or oit.get('ProductId')
@@ -10039,7 +10046,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                         CompanyId=company_id,
                         Product=prod,
                         Unit_id=prod.Unit_id or 1,
-                        RouteVehicleDriverId=alloc.RouteVehicleDriverId,
+                        RouteVehicleDriverId=source_rvd_id,
                         TransactionType='RECEIPT_NOTE_RETURN',
                         ReferenceId=rn.ReceiptNoteId,
                         ReferenceLineId=line.ReceiptNoteLineId,
@@ -10053,7 +10060,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                         CompanyId=company_id,
                         Product=prod,
                         Unit_id=prod.Unit_id or 1,
-                        RouteVehicleDriverId=1,
+                        RouteVehicleDriverId=target_godown_rvd_id,
                         TransactionType='RECEIPT_NOTE_RETURN',
                         ReferenceId=rn.ReceiptNoteId,
                         ReferenceLineId=line.ReceiptNoteLineId,
@@ -10061,7 +10068,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                         TransactionDate=rn.ReceiptDate,
                         InQty=qty,
                         OutQty=Decimal('0.00'),
-                        Narration=f"Shift Return Items from Van {alloc.Vehicle.VehicleNumber if alloc.Vehicle else ''}"
+                        Narration=f"Shift Return Items from {source_name}"
                     )
 
         return Response({
@@ -10078,10 +10085,17 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
         instance = self.get_object()
         with transaction.atomic():
             StockMovement.objects.filter(
-                Q(TransactionType='RECEIPT_NOTE_RETURN') |
-                Q(TransactionType='RECEIPT_NOTE'),
-                Q(ReferenceId=instance.ReceiptNoteId) |
-                Q(TransactionNo=instance.ReceiptNoteNo)
+                Q(TransactionType__in=[
+                    'RECEIPT_NOTE_RETURN',
+                    'RECEIPT_NOTE',
+                    'VAN_UNLOAD_FULL',
+                    'VAN_UNLOAD_EMPTY',
+                    'GODOWN_RETURN_FULL',
+                    'GODOWN_RETURN_EMPTY',
+                    'SUPPLIER_EMPTY_DISPATCH',
+                ]) &
+                (Q(ReferenceId=instance.ReceiptNoteId) | Q(TransactionNo=instance.ReceiptNoteNo)),
+                CompanyId=instance.CompanyId or 1
             ).delete()
             instance.lines.all().delete()
             instance.delete()
@@ -10108,8 +10122,9 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['post'], url_path='process_receipt_note')
     def process_receipt_note(self, request):
+        company_id = getattr(request.user, 'CompanyId', 1) or 1
         receipt_id = request.data.get('receipt_note_id') or request.data.get('delivery_note_id') or request.data.get('receipt_id')
-        rn = ReceiptNote.objects.filter(ReceiptNoteId=receipt_id, Status='RECEIPT_PENDING').first()
+        rn = ReceiptNote.objects.filter(ReceiptNoteId=receipt_id, CompanyId=company_id, Status='RECEIPT_PENDING').first()
         if not rn:
             return Response({'success': False, 'message': 'Receipt Note not found or already processed.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -10123,7 +10138,6 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                     'message': f'Unauthorized: This Receipt Note belongs to destination depot #{rn.GodownId}. Only that godown manager or an Administrator can verify and accept it into stock.'
                 }, status=status.HTTP_403_FORBIDDEN)
 
-        company_id = getattr(request.user, 'CompanyId', 1) or 1
         alloc_id = rn.RouteVehicleDriver_id
 
         from core.models import Godown
@@ -11426,17 +11440,25 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='settle')
     def settle(self, request, pk=None):
         company_id = getattr(request.user, 'CompanyId', 1) or 1
-        dn = DeliveryNote.objects.filter(DeliveryNoteId=pk, CompanyId=company_id).select_related(
-            'RouteVehicleDriver__Vehicle', 'RouteVehicleDriver__Driver', 'RouteVehicleDriver__Route'
-        ).first()
-
-        if not dn:
-            return Response({'success': False, 'message': 'Shift delivery note record not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-        alloc = dn.RouteVehicleDriver
-        shift_date = dn.DeliveryDate
-
         with transaction.atomic():
+            dn = DeliveryNote.objects.select_for_update().filter(
+                DeliveryNoteId=pk, CompanyId=company_id
+            ).select_related(
+                'RouteVehicleDriver__Vehicle', 'RouteVehicleDriver__Driver', 'RouteVehicleDriver__Route'
+            ).first()
+
+            if not dn:
+                return Response({'success': False, 'message': 'Shift delivery note record not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if str(dn.Status or '').upper() in ('COMPLETED', 'SETTLED', 'CANCELLED'):
+                return Response(
+                    {'success': False, 'message': f'Shift delivery note is already {dn.Status}.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            alloc = dn.RouteVehicleDriver
+            shift_date = dn.DeliveryDate
+
             # 2. Update all Sales for this driver allocation and shift to COMPLETED / APPROVED
             next_dn = DeliveryNote.objects.filter(
                 CompanyId=company_id,
@@ -11884,6 +11906,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                         PartyLedger=travelling_ledger,
                         Amount=exp_amt,
                         Narration=exp_narration,
+                        Status='APPROVED',
                     )
                     PaymentLine.objects.create(
                         Payment=payment,
@@ -11946,7 +11969,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                         if bwa.PaymentLine and bwa.PaymentLine.Payment_id:
                             shift_alloc_pmt_ids.add(bwa.PaymentLine.Payment_id)
 
-            pending_pmts = Payment.objects.filter(Status='PENDING')
+            pending_pmts = Payment.objects.filter(Status='PENDING', PartyLedger__CompanyId=company_id)
             shift_pending_pmts = []
             for pm in pending_pmts:
                 pm_dn_id = getattr(pm, 'DeliveryNoteId', None)
@@ -12437,9 +12460,11 @@ def post_sale_voucher(sale, company_id=1, sync_balances=True):
         pay_narr = f"{receipt_title} | Driver: {sale.DriverName or ''} | Route: {sale.RouteName or ''}"
 
         safe_sync_sequence('Payment', 'PaymentId')
-        pay_rec = Payment.objects.filter(
-            Q(Narration__icontains=sale.SalesNo) | (Q(Narration__icontains=sale.InvoiceNo) if sale.InvoiceNo else Q())
-        ).first()
+        pay_rec_filter = Q(PartyLedger=customer, PartyLedger__CompanyId=company_id)
+        ref_filter = Q(Narration__icontains=sale.SalesNo)
+        if sale.InvoiceNo:
+            ref_filter |= Q(Narration__icontains=sale.InvoiceNo)
+        pay_rec = Payment.objects.filter(pay_rec_filter & ref_filter).first()
 
         assigned_rec_no = None
         if sale.IsApproved:
@@ -13876,18 +13901,20 @@ class PaymentGroupViewSet(viewsets.ModelViewSet):
             return HttpResponse("No QR code found", status=404, content_type="text/plain")
         
         loc = str(instance.QRCodeLocation).replace('\\', '/').lstrip('/')
+        media_root_real = os.path.realpath(settings.MEDIA_ROOT)
         candidates = [
-            os.path.join(settings.MEDIA_ROOT, loc),
-            os.path.join(settings.BASE_DIR, 'media', loc),
-            os.path.join(settings.BASE_DIR, loc),
+            os.path.join(media_root_real, loc),
         ]
-        if os.path.isabs(str(instance.QRCodeLocation)):
-            candidates.insert(0, str(instance.QRCodeLocation))
 
         found_path = None
         for cand in candidates:
-            if os.path.exists(cand) and os.path.isfile(cand):
-                found_path = cand
+            real_cand = os.path.realpath(cand)
+            if (
+                real_cand.startswith(media_root_real + os.sep)
+                and os.path.exists(real_cand)
+                and os.path.isfile(real_cand)
+            ):
+                found_path = real_cand
                 break
 
         if not found_path:
@@ -13895,8 +13922,8 @@ class PaymentGroupViewSet(viewsets.ModelViewSet):
 
         import mimetypes
         content_type, _ = mimetypes.guess_type(found_path)
-        if not content_type:
-            content_type = 'image/png'
+        if not content_type or not content_type.startswith('image/'):
+            return HttpResponse("Invalid QR code file type", status=400, content_type="text/plain")
 
         with open(found_path, 'rb') as f:
             resp = HttpResponse(f.read(), content_type=content_type)

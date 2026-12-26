@@ -379,7 +379,7 @@ class PaymentGroupSerializer(serializers.ModelSerializer):
             'bank_ledger_name', 'QRCodeLocation', 'qr_code_url', 'allocations_count', 'allocated_routes',
             'IsActive', 'CompanyId', 'CreatedAt', 'UpdatedAt'
         ]
-        read_only_fields = ['PaymentGroupId', 'CreatedAt', 'UpdatedAt', 'qr_code_url']
+        read_only_fields = ['PaymentGroupId', 'CreatedAt', 'UpdatedAt', 'QRCodeLocation', 'qr_code_url']
 
     def get_qr_code_url(self, obj):
         if not obj.QRCodeLocation:
