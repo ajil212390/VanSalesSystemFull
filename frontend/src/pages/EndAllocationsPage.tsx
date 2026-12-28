@@ -1877,7 +1877,7 @@ export const EndAllocationsPage: React.FC = () => {
                 {selectedItem.Status?.toUpperCase() === 'PENDING' ? (
                   <Button
                     variant="subtle"
-                    color="orange"
+                    color="burgundy"
                     radius="sm"
                     size="sm"
                     leftSection={<IconArrowBackUp size={15} />}
@@ -2306,7 +2306,7 @@ export const EndAllocationsPage: React.FC = () => {
                       <Tooltip label="Revert Shift Back to Van" withArrow position="top">
                         <ActionIcon
                           variant="subtle"
-                          color="orange"
+                          color="burgundy"
                           size="md"
                           radius="md"
                           loading={deleteMutation.isPending && deleteConfirmItem?.EndRouteDriverId === item.EndRouteDriverId}
@@ -2374,7 +2374,7 @@ export const EndAllocationsPage: React.FC = () => {
         }
         confirmColor={
           deleteConfirmItem?.Status?.toUpperCase() === 'PENDING'
-            ? 'orange'
+            ? 'burgundy'
             : 'burgundy'
         }
         description={

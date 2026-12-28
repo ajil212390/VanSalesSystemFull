@@ -2308,10 +2308,14 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                           ? null
                           : () async {
                               setModalState(() => isDeleting = true);
-                              await state.deleteOrder(order);
+                              final deleted = await state.deleteOrder(order);
                               if (ctx.mounted) Navigator.pop(ctx);
                               if (context.mounted) {
-                                AppToast.success(context, 'Sale ${order.ticketId} deleted. Stock restored.');
+                                if (deleted) {
+                                  AppToast.success(context, 'Sale ${order.ticketId} deleted. Stock restored.');
+                                } else {
+                                  AppToast.error(context, 'Could not delete ${order.ticketId}. Please check connection or approval status.');
+                                }
                               }
                             },
                       style: ElevatedButton.styleFrom(

@@ -1392,8 +1392,21 @@ class AppState extends ChangeNotifier {
     return newOrder;
   }
 
-  Future<void> deleteOrder(DeliveryOrder order) async {
-    // Restore cylinder stock locally
+  Future<bool> deleteOrder(DeliveryOrder order) async {
+    // Synchronize deletion to backend FIRST so failed cancels never vanish and reappear on next sync
+    bool backendDeleted = false;
+    try {
+      backendDeleted = await ApiService.cancelSaleByTicket(order.ticketId, salesId: order.salesId);
+    } catch (e) {
+      debugPrint('Live backend order cancel error: $e');
+      backendDeleted = false;
+    }
+
+    if (!backendDeleted) {
+      return false;
+    }
+
+    // Restore cylinder stock locally only after backend confirms deletion
     for (final item in order.items) {
       final cylinder = cylinders.firstWhere(
         (c) => c.weight == item.cylinder.weight,
@@ -1410,18 +1423,17 @@ class AppState extends ChangeNotifier {
     lastSyncTime = DateTime.now();
     notifyListeners();
 
-    // Synchronize deletion to backend to reverse StockMovement and cancel Sales record
+    // Immediately refresh from backend to ensure 100% authoritative stock, customers, and sales sync
     try {
-      await ApiService.cancelSaleByTicket(order.ticketId, salesId: order.salesId);
-      // Immediately refresh from backend to ensure 100% authoritative stock, customers, and sales sync
       fetchCustomers();
       await syncFromBackend();
     } catch (e) {
-      debugPrint('Live backend order cancel error: $e');
+      debugPrint('Post-delete sync error: $e');
     }
+    return true;
   }
 
-  Future<void> cancelOrder(DeliveryOrder order) => deleteOrder(order);
+  Future<bool> cancelOrder(DeliveryOrder order) => deleteOrder(order);
 
   /// Update an existing order's typed bill amount and payment method
   /// Update an existing order's items (cylinders & empties), amount, and payment method

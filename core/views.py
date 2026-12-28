@@ -8594,6 +8594,11 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                     affected = cleanup_payment_records(pmt, company_id=company_id, delete_record=True)
                     affected.update({24, 56})
                     sync_ledger_balances(*[lid for lid in affected if lid])
+                elif deleted_count == 0:
+                    return Response(
+                        {'success': False, 'message': f'Sale or receipt "{ticket_id}" not found on server.'},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
 
         target_display = (sale.InvoiceNo or sale.SalesNo) if sale else ticket_id
         return Response({
