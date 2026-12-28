@@ -711,18 +711,6 @@ export const AppLayout: React.FC = () => {
                             Caught Up
                           </Badge>
                         )}
-                        <Button
-                          size="compact-xs"
-                          variant="light"
-                          color="burgundy"
-                          onClick={() => {
-                            setNotifMenuOpened(false);
-                            navigate('/notifications');
-                          }}
-                          styles={{ root: { fontWeight: 700, fontSize: 10.5, height: 22, paddingLeft: 8, paddingRight: 8 } }}
-                        >
-                          Show All
-                        </Button>
                       </Group>
                     </Group>
                   </Box>

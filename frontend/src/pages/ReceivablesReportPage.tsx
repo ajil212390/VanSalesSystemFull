@@ -199,9 +199,16 @@ export const ReceivablesReportPage: React.FC = () => {
       });
     });
 
-    // Map sales by CustomerLedger ID
+    // Map sales, delivered/empty counts, and last sale date by CustomerLedger ID in a single O(N) pass
     const salesMap = new Map<number, number>();
     const salesPaidMap = new Map<number, number>();
+    const deliveredMap = new Map<number, number>();
+    const emptyMap = new Map<number, number>();
+    const lastSaleDateMap = new Map<number, string>();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayMs = today.getTime();
+
     sales.forEach((s) => {
       if (s.Status !== 'CANCELLED') {
         const isApproved = s.IsApproved === true || s.is_approved === true || s.Status === 'COMPLETED';
@@ -213,6 +220,15 @@ export const ReceivablesReportPage: React.FC = () => {
           const rawPaid = Number(s.PaidAmount || 0);
           const cashPaid = Math.max(0, rawPaid - advAdj);
           salesPaidMap.set(cId, (salesPaidMap.get(cId) || 0) + cashPaid);
+          deliveredMap.set(cId, (deliveredMap.get(cId) || 0) + Number(s.TotalDeliveredQty || s.total_delivered_qty || 0));
+          emptyMap.set(cId, (emptyMap.get(cId) || 0) + Number(s.TotalEmptyQty || s.total_empty_qty || 0));
+          if (s.SalesDate) {
+            const sDateStr = String(s.SalesDate);
+            const prev = lastSaleDateMap.get(cId);
+            if (!prev || sDateStr > prev) {
+              lastSaleDateMap.set(cId, sDateStr);
+            }
+          }
         }
       }
     });
@@ -255,37 +271,26 @@ export const ReceivablesReportPage: React.FC = () => {
         const opDebit = openingType === 'DR' ? openingBal : -openingBal;
         const receivable = opDebit + totalBilled - totalReceived;
 
-        // Empty stock tracking & holding calculation (approved/completed sales only)
-        const custAllSales = sales.filter(
-          (s: any) =>
-            Number(s.CustomerLedger) === l.LedgerId &&
-            s.Status !== 'CANCELLED' &&
-            (s.IsApproved === true || s.is_approved === true || s.Status === 'COMPLETED')
-        );
-        const deliveredCylinders = custAllSales.reduce((acc: number, s: any) => acc + Number(s.TotalDeliveredQty || s.total_delivered_qty || 0), 0);
-        const returnedEmptyCylinders = custAllSales.reduce((acc: number, s: any) => acc + Number(s.TotalEmptyQty || s.total_empty_qty || 0), 0);
+        // Empty stock tracking & holding calculation (O(1) map lookup, approved/completed sales only)
+        const deliveredCylinders = deliveredMap.get(l.LedgerId) || 0;
+        const returnedEmptyCylinders = emptyMap.get(l.LedgerId) || 0;
         const heldEmptyCylinders = Math.max(0, deliveredCylinders - returnedEmptyCylinders);
         const emptyStockLimit = Number(l.EmptyStockLimit || 0);
         const isEmptyLimitExceeded = emptyStockLimit > 0 && heldEmptyCylinders > emptyStockLimit;
         const excessEmptyCylinders = Math.max(0, heldEmptyCylinders - emptyStockLimit);
 
-        // 1. Delivery Cycle (Refill Frequency) Overdue (approved/completed sales only)
-        const custLastSale = custAllSales
-          .filter((s: any) => s.SalesDate)
-          .sort((a: any, b: any) => b.SalesDate.localeCompare(a.SalesDate))[0];
-        const lastPurchaseDate = custLastSale?.SalesDate || null;
+        // 1. Delivery Cycle (Refill Frequency) Overdue (O(1) map lookup, approved/completed sales only)
+        const lastPurchaseDate = lastSaleDateMap.get(l.LedgerId) || null;
         const deliveryFrequency = Number(l.DeliveryFrequencyDays || l.CreditPeriodDays || 15);
         let nextRefillDate: Date | null = null;
         let isDeliveryOverdue = false;
         let deliveryOverdueDays = 0;
-        if (custLastSale?.SalesDate) {
-          nextRefillDate = new Date(custLastSale.SalesDate);
+        if (lastPurchaseDate) {
+          nextRefillDate = new Date(lastPurchaseDate);
           nextRefillDate.setDate(nextRefillDate.getDate() + deliveryFrequency);
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          if (nextRefillDate < today) {
+          if (nextRefillDate.getTime() < todayMs) {
             isDeliveryOverdue = true;
-            deliveryOverdueDays = Math.ceil((today.getTime() - nextRefillDate.getTime()) / (1000 * 60 * 60 * 24));
+            deliveryOverdueDays = Math.ceil((todayMs - nextRefillDate.getTime()) / (1000 * 60 * 60 * 24));
           }
         }
 
@@ -294,22 +299,18 @@ export const ReceivablesReportPage: React.FC = () => {
         let isBillOverdue = false;
         let billOverdueDays = 0;
         if (receivable > 0.01) {
-          if (creditPeriodDays > 0 && custLastSale?.SalesDate) {
-            const billDueDate = new Date(custLastSale.SalesDate);
+          if (creditPeriodDays > 0 && lastPurchaseDate) {
+            const billDueDate = new Date(lastPurchaseDate);
             billDueDate.setDate(billDueDate.getDate() + creditPeriodDays);
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            if (billDueDate < today) {
+            if (billDueDate.getTime() < todayMs) {
               isBillOverdue = true;
-              billOverdueDays = Math.ceil((today.getTime() - billDueDate.getTime()) / (1000 * 60 * 60 * 24));
+              billOverdueDays = Math.ceil((todayMs - billDueDate.getTime()) / (1000 * 60 * 60 * 24));
             }
           } else if (creditPeriodDays === 0) {
             isBillOverdue = true;
-            if (custLastSale?.SalesDate) {
-              const sDate = new Date(custLastSale.SalesDate);
-              const today = new Date();
-              today.setHours(0, 0, 0, 0);
-              billOverdueDays = Math.max(1, Math.ceil((today.getTime() - sDate.getTime()) / (1000 * 60 * 60 * 24)));
+            if (lastPurchaseDate) {
+              const sDate = new Date(lastPurchaseDate);
+              billOverdueDays = Math.max(1, Math.ceil((todayMs - sDate.getTime()) / (1000 * 60 * 60 * 24)));
             } else {
               billOverdueDays = 1;
             }
