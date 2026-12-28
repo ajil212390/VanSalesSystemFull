@@ -21,6 +21,7 @@ import {
   Checkbox,
   SegmentedControl,
   Skeleton,
+  Pagination,
 } from '@mantine/core';
 import {
   IconArrowLeft,
@@ -75,6 +76,8 @@ export const ReceivablesReportPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   type DebtorFilterType = 'ALL' | 'REGULAR' | 'DEFAULTERS' | 'OVERDUE_BILLS' | 'EMPTY_LIMIT';
   const [debtorFilter, setDebtorFilter] = useState<DebtorFilterType>('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 50;
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [forceDelete, setForceDelete] = useState(false);
@@ -1195,7 +1198,10 @@ export const ReceivablesReportPage: React.FC = () => {
               size="sm"
               radius="md"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.currentTarget.value)}
+              onChange={(e) => {
+                setSearchQuery(e.currentTarget.value);
+                setCurrentPage(1);
+              }}
               leftSection={<IconSearch size={15} color="#64748b" />}
               rightSection={searchQuery ? <CloseButton size="xs" onClick={() => setSearchQuery('')} /> : null}
               style={{ minWidth: 260, maxWidth: 360 }}
@@ -1204,7 +1210,10 @@ export const ReceivablesReportPage: React.FC = () => {
             {/* Defaulters, Regular, Overdue & Empty Limit Section Tabs */}
             <SegmentedControl
               value={debtorFilter}
-              onChange={(v: any) => setDebtorFilter(v)}
+              onChange={(v: any) => {
+                setDebtorFilter(v);
+                setCurrentPage(1);
+              }}
               color="burgundy"
               radius="xl"
               size="xs"
@@ -1356,7 +1365,7 @@ export const ReceivablesReportPage: React.FC = () => {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredDebtors.map((debtor) => (
+                {filteredDebtors.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((debtor) => (
                   <Table.Tr
                     key={debtor.id}
                     style={{
@@ -1656,6 +1665,30 @@ export const ReceivablesReportPage: React.FC = () => {
               </Table.Tfoot>
             </Table>
           </Table.ScrollContainer>
+        )}
+
+        {!isLoading && filteredDebtors.length > PAGE_SIZE && (
+          <Group
+            justify="space-between"
+            align="center"
+            p="md"
+            style={{ borderTop: '1px solid #f1f5f9', backgroundColor: '#fafbfc' }}
+            wrap="wrap"
+            gap="sm"
+          >
+            <Text size="xs" c="#64748b" fw={600}>
+              Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredDebtors.length)} of {filteredDebtors.length} customers
+            </Text>
+            <Pagination
+              total={Math.ceil(filteredDebtors.length / PAGE_SIZE)}
+              value={currentPage}
+              onChange={setCurrentPage}
+              color="burgundy"
+              size="sm"
+              radius="md"
+              withEdges
+            />
+          </Group>
         )}
       </Paper>
 
