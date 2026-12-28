@@ -14300,66 +14300,65 @@ class NotificationAlertsView(APIView):
                         'daysOffset': days_until,
                     })
 
-            # Credit Days alert
+            # Credit / Bill Overdue alert (matches ReceivablesReportPage: includes CreditPeriodDays == 0 with receivable > 0.01)
             credit_days = int(l.CreditPeriodDays or 0)
-            if credit_days > 0:
-                op_bal = float(l.OpeningBalance or 0)
-                op_type = (l.OpeningBalanceType or 'DR').upper()
-                op_debit = op_bal if op_type == 'DR' else -op_bal
-                total_billed = float(sa['total_billed'] or 0)
-                raw_sales_paid = max(0.0, float(sa['total_paid'] or 0) - adv_adj_by_cust.get(cid, 0.0))
-                direct_receipts = receipts_by_cust.get(cid, 0.0)
-                net_counter_paid = max(0.0, raw_sales_paid - alloc_by_cust.get(cid, 0.0))
-                total_received = max(direct_receipts + net_counter_paid, float(l.CreditBalance or 0))
-                receivable = op_debit + total_billed - total_received
-                if receivable > 0.01:
-                    due_date = last_sale_date + _timedelta(days=credit_days)
-                    days_until = (due_date - today).days
-                    due_iso = due_date.isoformat()
-                    amt_txt = f"₹{receivable:,.2f}"
-                    if days_until == 1:
-                        customer_alerts.append({
-                            'id': f'credit_tomorrow:{cid}:{today_iso}',
-                            'customerId': cid,
-                            'customerName': cust_name,
-                            'phone': phone,
-                            'type': 'credit_tomorrow',
-                            'category': 'credit',
-                            'title': 'Credit Days Ending Tomorrow',
-                            'message': f"{cust_name}'s {credit_days}-day credit ends tomorrow ({_fmt(due_date)}). Pending: {amt_txt}.",
-                            'dueDate': due_iso,
-                            'daysOffset': 1,
-                            'amount': round(receivable, 2),
-                        })
-                    elif days_until == 0:
-                        customer_alerts.append({
-                            'id': f'credit_today:{cid}:{today_iso}',
-                            'customerId': cid,
-                            'customerName': cust_name,
-                            'phone': phone,
-                            'type': 'credit_today',
-                            'category': 'credit',
-                            'title': 'Credit Days Ending Today',
-                            'message': f"{cust_name}'s {credit_days}-day credit ends today ({_fmt(due_date)}). Pending: {amt_txt}.",
-                            'dueDate': due_iso,
-                            'daysOffset': 0,
-                            'amount': round(receivable, 2),
-                        })
-                    elif days_until < 0:
-                        od = abs(days_until)
-                        customer_alerts.append({
-                            'id': f'credit_overdue:{cid}:{today_iso}',
-                            'customerId': cid,
-                            'customerName': cust_name,
-                            'phone': phone,
-                            'type': 'credit_overdue',
-                            'category': 'credit',
-                            'title': f'Credit Overdue — {od}d',
-                            'message': f'{cust_name} payment ({amt_txt}) is overdue by {od} day(s) since {_fmt(due_date)}.',
-                            'dueDate': due_iso,
-                            'daysOffset': days_until,
-                            'amount': round(receivable, 2),
-                        })
+            op_bal = float(l.OpeningBalance or 0)
+            op_type = (l.OpeningBalanceType or 'DR').upper()
+            op_debit = op_bal if op_type == 'DR' else -op_bal
+            total_billed = float(sa['total_billed'] or 0)
+            raw_sales_paid = max(0.0, float(sa['total_paid'] or 0) - adv_adj_by_cust.get(cid, 0.0))
+            direct_receipts = receipts_by_cust.get(cid, 0.0)
+            net_counter_paid = max(0.0, raw_sales_paid - alloc_by_cust.get(cid, 0.0))
+            total_received = max(direct_receipts + net_counter_paid, float(l.CreditBalance or 0))
+            receivable = op_debit + total_billed - total_received
+            if receivable > 0.01:
+                due_date = last_sale_date + _timedelta(days=credit_days)
+                days_until = (due_date - today).days
+                due_iso = due_date.isoformat()
+                amt_txt = f"₹{receivable:,.2f}"
+                if credit_days > 0 and days_until == 1:
+                    customer_alerts.append({
+                        'id': f'credit_tomorrow:{cid}:{today_iso}',
+                        'customerId': cid,
+                        'customerName': cust_name,
+                        'phone': phone,
+                        'type': 'credit_tomorrow',
+                        'category': 'credit',
+                        'title': 'Credit Days Ending Tomorrow',
+                        'message': f"{cust_name}'s {credit_days}-day credit ends tomorrow ({_fmt(due_date)}). Pending: {amt_txt}.",
+                        'dueDate': due_iso,
+                        'daysOffset': 1,
+                        'amount': round(receivable, 2),
+                    })
+                elif credit_days > 0 and days_until == 0:
+                    customer_alerts.append({
+                        'id': f'credit_today:{cid}:{today_iso}',
+                        'customerId': cid,
+                        'customerName': cust_name,
+                        'phone': phone,
+                        'type': 'credit_today',
+                        'category': 'credit',
+                        'title': 'Credit Days Ending Today',
+                        'message': f"{cust_name}'s {credit_days}-day credit ends today ({_fmt(due_date)}). Pending: {amt_txt}.",
+                        'dueDate': due_iso,
+                        'daysOffset': 0,
+                        'amount': round(receivable, 2),
+                    })
+                elif (credit_days > 0 and days_until < 0) or credit_days == 0:
+                    od = max(1, abs(days_until))
+                    customer_alerts.append({
+                        'id': f'credit_overdue:{cid}:{today_iso}',
+                        'customerId': cid,
+                        'customerName': cust_name,
+                        'phone': phone,
+                        'type': 'credit_overdue',
+                        'category': 'credit',
+                        'title': f'Bill Overdue — {od}d' if credit_days == 0 else f'Credit Overdue — {od}d',
+                        'message': f'{cust_name} payment ({amt_txt}) is overdue by {od} day(s) since {_fmt(due_date)}.',
+                        'dueDate': due_iso,
+                        'daysOffset': -od,
+                        'amount': round(receivable, 2),
+                    })
 
         # 2. Vehicle compliance expiry alerts (RC / Insurance / Fitness / Pollution)
         compliance_fields = [

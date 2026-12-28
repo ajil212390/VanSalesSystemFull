@@ -83,6 +83,7 @@ export const AppLayout: React.FC = () => {
   const [settingsOpened, setSettingsOpened] = useState(false);
   const [vanOpsOpened, setVanOpsOpened] = useState(false);
   const [masterOpened, setMasterOpened] = useState(false);
+  const [notifMenuOpened, setNotifMenuOpened] = useState(false);
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
@@ -589,7 +590,14 @@ export const AppLayout: React.FC = () => {
 
             {/* Notification Bell Icon for Receipt Notes & End Allocations (Administrator & Manager) */}
             {(isAdmin || isManager) && (
-              <Menu shadow="xl" width={450} position="bottom-end" radius="lg">
+              <Menu
+                opened={notifMenuOpened}
+                onChange={setNotifMenuOpened}
+                shadow="xl"
+                width={460}
+                position="bottom-end"
+                radius="lg"
+              >
                 <Menu.Target>
                   <Tooltip label="Pending Notifications & Approvals" withArrow position="bottom">
                     <Indicator
@@ -642,8 +650,8 @@ export const AppLayout: React.FC = () => {
                 >
                   {/* Notification Header */}
                   <Box p="md" style={{ backgroundColor: '#ffffff', borderBottom: '1px solid #f1f5f9' }}>
-                    <Group justify="space-between" align="center">
-                      <Group gap={10}>
+                    <Group justify="space-between" align="center" wrap="nowrap" gap="xs">
+                      <Group gap={10} wrap="nowrap" style={{ minWidth: 0 }}>
                         <Box
                           style={{
                             width: 32,
@@ -654,20 +662,21 @@ export const AppLayout: React.FC = () => {
                             alignItems: 'center',
                             justifyContent: 'center',
                             border: '1px solid #fecdd3',
+                            flexShrink: 0,
                           }}
                         >
                           <IconBell size={17} color="#800020" />
                         </Box>
-                        <div>
-                          <Text size="sm" fw={800} style={{ color: '#0f172a', letterSpacing: '-0.01em' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <Text size="sm" fw={800} style={{ color: '#0f172a', letterSpacing: '-0.01em' }} truncate>
                             Notifications &amp; Approvals
                           </Text>
-                          <Text size="11px" c="dimmed">
-                            Real-time shift settlements &amp; inward notes
+                          <Text size="11px" c="dimmed" truncate>
+                            Shifts, refills, credit &amp; vehicle alerts
                           </Text>
                         </div>
                       </Group>
-                      <Group gap={6} align="center">
+                      <Group gap={6} align="center" wrap="nowrap" style={{ flexShrink: 0 }}>
                         {totalAlertsCount > 0 ? (
                           <Badge
                             size="sm"
@@ -684,19 +693,21 @@ export const AppLayout: React.FC = () => {
                               },
                             }}
                           >
-                            {totalAlertsCount} Action Required
+                            {totalAlertsCount} Action
                           </Badge>
                         ) : (
                           <Badge size="xs" variant="light" color="teal" styles={{ root: { fontWeight: 700 } }}>
-                            All Caught Up
+                            Caught Up
                           </Badge>
                         )}
                         <Button
-                          component={Link}
-                          to="/notifications"
                           size="compact-xs"
                           variant="light"
                           color="burgundy"
+                          onClick={() => {
+                            setNotifMenuOpened(false);
+                            navigate('/notifications');
+                          }}
                           styles={{ root: { fontWeight: 700, fontSize: 10.5, height: 22, paddingLeft: 8, paddingRight: 8 } }}
                         >
                           Show All
@@ -898,7 +909,10 @@ export const AppLayout: React.FC = () => {
                           return (
                             <Box
                               key={alert.id}
-                              onClick={() => navigate('/receivables')}
+                              onClick={() => {
+                                setNotifMenuOpened(false);
+                                navigate('/receivables');
+                              }}
                               style={{
                                 cursor: 'pointer',
                                 borderRadius: 10,
@@ -1012,7 +1026,10 @@ export const AppLayout: React.FC = () => {
                           return (
                             <Box
                               key={alert.id}
-                              onClick={() => navigate('/vehicles')}
+                              onClick={() => {
+                                setNotifMenuOpened(false);
+                                navigate('/vehicles');
+                              }}
                               style={{
                                 cursor: 'pointer',
                                 borderRadius: 10,
@@ -1122,67 +1139,73 @@ export const AppLayout: React.FC = () => {
 
                   {/* Notification Footer Action Bar */}
                   <Box p="xs" style={{ backgroundColor: '#f8fafc', borderTop: '1px solid #f1f5f9' }}>
-                    <Group gap="xs" wrap="wrap" grow>
+                    <Group gap={6} wrap="nowrap" grow>
                       <Button
-                        component={Link}
-                        to="/notifications"
                         variant="filled"
                         color="burgundy"
-                        size="xs"
+                        size="compact-sm"
                         leftSection={<IconBell size={13} />}
-                        styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, paddingLeft: 8, paddingRight: 8, backgroundColor: '#800020' } }}
+                        onClick={() => {
+                          setNotifMenuOpened(false);
+                          navigate('/notifications');
+                        }}
+                        styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, padding: '0 6px', backgroundColor: '#800020' } }}
                       >
                         All Alerts
                       </Button>
                       {vehicleAlertsCount > 0 && (
                         <Button
-                          component={Link}
-                          to="/vehicles"
                           variant="light"
                           color="burgundy"
-                          size="xs"
-                          leftSection={<IconTruck size={13} />}
-                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, paddingLeft: 8, paddingRight: 8 } }}
+                          size="compact-sm"
+                          onClick={() => {
+                            setNotifMenuOpened(false);
+                            navigate('/vehicles');
+                          }}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, padding: '0 6px' } }}
                         >
                           Vehicles ({vehicleAlertsCount})
                         </Button>
                       )}
                       {customerAlertsCount > 0 && (
                         <Button
-                          component={Link}
-                          to="/receivables"
                           variant="light"
                           color="burgundy"
-                          size="xs"
-                          leftSection={<IconCoins size={13} />}
-                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, paddingLeft: 8, paddingRight: 8 } }}
+                          size="compact-sm"
+                          onClick={() => {
+                            setNotifMenuOpened(false);
+                            navigate('/receivables');
+                          }}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, padding: '0 6px' } }}
                         >
                           Receivables
                         </Button>
                       )}
                       {pendingReceiptNotesCount > 0 && (
                         <Button
-                          component={Link}
-                          to="/receipt-notes"
                           variant="light"
                           color="burgundy"
-                          size="xs"
-                          leftSection={<IconPackageImport size={14} />}
-                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32 } }}
+                          size="compact-sm"
+                          onClick={() => {
+                            setNotifMenuOpened(false);
+                            navigate('/receipt-notes');
+                          }}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, padding: '0 6px' } }}
                         >
-                          Receipt Notes ({pendingReceiptNotesCount})
+                          Receipts ({pendingReceiptNotesCount})
                         </Button>
                       )}
                       <Button
-                        component={Link}
-                        to="/end-allocations"
-                        variant={pendingReceiptNotesCount > 0 ? "outline" : "light"}
+                        variant="light"
                         color="burgundy"
-                        size="xs"
-                        leftSection={<IconClipboardCheck size={14} />}
-                        styles={{ root: { fontWeight: 700, fontSize: 11, height: 32 } }}
+                        size="compact-sm"
+                        onClick={() => {
+                          setNotifMenuOpened(false);
+                          navigate('/end-allocations');
+                        }}
+                        styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, padding: '0 6px' } }}
                       >
-                        Shift Allocations ({pendingEndRoutes.length})
+                        Shifts ({pendingEndRoutes.length})
                       </Button>
                     </Group>
                   </Box>

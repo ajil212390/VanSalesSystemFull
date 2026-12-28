@@ -112,6 +112,8 @@ export const NotificationsPage: React.FC = () => {
     setReadMap(markAllNotificationsRead(unreadIds));
   };
 
+  const showAmountCol = categoryFilter === 'ALL' || categoryFilter === 'CREDIT';
+
   const handlePrintFiltered = () => {
     const categoryLabel =
       categoryFilter === 'DELIVERY'
@@ -145,7 +147,7 @@ export const NotificationsPage: React.FC = () => {
             <td style="text-align:center;">${cat}</td>
             <td><strong>${escapeHtml(a.title)}</strong><br/><span style="color:#475569;font-size:11px;">${escapeHtml(a.message)}</span></td>
             <td style="text-align:center;">${dueFmt}</td>
-            <td style="text-align:right;">${amt}</td>
+            ${showAmountCol ? `<td style="text-align:right;">${amt}</td>` : ''}
             <td style="text-align:center;">${status}</td>
           </tr>
         `;
@@ -185,7 +187,7 @@ export const NotificationsPage: React.FC = () => {
                 <th style="width:70px;text-align:center;">Section</th>
                 <th>Alert Details</th>
                 <th style="width:90px;text-align:center;">Due Date</th>
-                <th style="width:100px;text-align:right;">Pending (₹)</th>
+                ${showAmountCol ? '<th style="width:100px;text-align:right;">Pending (₹)</th>' : ''}
                 <th style="width:65px;text-align:center;">Status</th>
               </tr>
             </thead>
@@ -423,7 +425,9 @@ export const NotificationsPage: React.FC = () => {
                   <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'center', width: 110 }}>Section</Table.Th>
                   <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase' }}>Alert Details</Table.Th>
                   <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'center', width: 120 }}>Due Date</Table.Th>
-                  <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'right', width: 130 }}>Pending (₹)</Table.Th>
+                  {showAmountCol && (
+                    <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'right', width: 130 }}>Pending (₹)</Table.Th>
+                  )}
                   <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'center', width: 165 }}>Actions</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -465,11 +469,13 @@ export const NotificationsPage: React.FC = () => {
                       <Table.Td style={{ textAlign: 'center', fontSize: 13, fontWeight: 600, color: '#475569' }}>
                         {dueFmt}
                       </Table.Td>
-                      <Table.Td style={{ textAlign: 'right', fontWeight: 800, color: alert.amount ? '#800020' : '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
-                        {alert.amount != null
-                          ? `₹${Number(alert.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                          : '—'}
-                      </Table.Td>
+                      {showAmountCol && (
+                        <Table.Td style={{ textAlign: 'right', fontWeight: 800, color: alert.amount ? '#800020' : '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>
+                          {alert.amount != null
+                            ? `₹${Number(alert.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                            : '—'}
+                        </Table.Td>
+                      )}
                       <Table.Td style={{ textAlign: 'center' }}>
                         <Group gap={6} justify="center" wrap="nowrap">
                           {!isRead ? (
