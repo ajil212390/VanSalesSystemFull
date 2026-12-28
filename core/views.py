@@ -2460,8 +2460,9 @@ class LedgerViewSet(viewsets.ModelViewSet):
             cur_bal = float(l.CurrentBalance or 0)
             pend_sale = pending_sales_map.get(l.LedgerId, 0.0)
             pend_pmt = pending_pmt_map.get(l.LedgerId, 0.0)
-            # Net position includes ledger balance, advance adjustment, live shift sales and pending receipts
-            effective_balance = cur_bal - adv_rem + pend_sale - pend_pmt
+            # Net position: CurrentBalance already includes approved Receipt vouchers (including CustomerAdvance),
+            # so only adjust for live unapproved shift sales and pending receipts to avoid double-subtracting advances.
+            effective_balance = cur_bal + pend_sale - pend_pmt
 
             data.append({
                 'LedgerId': l.LedgerId,
