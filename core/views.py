@@ -7783,6 +7783,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             )
             is_split = (payment_method or '').strip().upper() == 'SPLIT'
 
+            orig_payment_method = payment_method
             if is_empties_only:
                 paid_amount = Decimal('0.00')
                 payment_method = 'N/A'
@@ -7924,7 +7925,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         GodownId=latest_dn.GodownId if latest_dn else None,
                     )
 
-                    pm_upper = (payment_method or 'CASH').upper()
+                    pm_upper = (orig_payment_method or 'CASH').upper()
                     if pm_upper == 'SPLIT' and (cash_amount > 0 or upi_amount > 0):
                         c_amt = cash_amount if cash_amount > 0 else (total_collected - upi_amount)
                         u_amt = upi_amount if upi_amount > 0 else (total_collected - cash_amount)
@@ -7983,7 +7984,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         GodownId=latest_dn.GodownId if latest_dn else None,
                     )
 
-                    pm_upper = (payment_method or 'CASH').upper()
+                    pm_upper = (orig_payment_method or 'CASH').upper()
                     if is_split and (cash_amount > 0 or upi_amount > 0):
                         c_amt = cash_amount if cash_amount > 0 else (sale.PaidAmount - upi_amount)
                         u_amt = upi_amount if upi_amount > 0 else (sale.PaidAmount - cash_amount)
@@ -10599,7 +10600,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                     (Q(RouteTripId__isnull=True) & Q(CreatedAt__lt=next_dn.CreatedAt))
                 )
 
-            if dn.Status in ('COMPLETED', 'SETTLED'):
+            if dn.Status in ('COMPLETED', 'SETTLED', 'RECEIPT_PENDING'):
                 sales_qs = sales_qs.filter(Status='COMPLETED')
             else:
                 sales_qs = sales_qs.exclude(Status='COMPLETED')
@@ -11165,7 +11166,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
         if not dn:
             return Response({'detail': 'End allocation record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        is_approved_dn = (dn.Status or '').upper() in ('COMPLETED', 'SETTLED')
+        is_approved_dn = (dn.Status or '').upper() in ('COMPLETED', 'SETTLED', 'RECEIPT_PENDING')
         permanent_delete = request.query_params.get('permanent') == 'true' or is_approved_dn
 
         # For unapproved/pending end allocations, revert back to the van ONLY if the van has no newer/active shift
@@ -11450,7 +11451,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             if not dn:
                 return Response({'success': False, 'message': 'Shift delivery note record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-            if str(dn.Status or '').upper() in ('COMPLETED', 'SETTLED', 'CANCELLED'):
+            if str(dn.Status or '').upper() in ('COMPLETED', 'SETTLED', 'RECEIPT_PENDING', 'CANCELLED'):
                 return Response(
                     {'success': False, 'message': f'Shift delivery note is already {dn.Status}.'},
                     status=status.HTTP_400_BAD_REQUEST
@@ -11860,16 +11861,20 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 CompanyId=company_id,
                 RouteVehicleDriver_id=dn.RouteVehicleDriver_id,
                 Payment__isnull=True,
-                CreatedAt__gte=dn.CreatedAt
             )
-
-            next_dn = DeliveryNote.objects.filter(
-                CompanyId=company_id,
-                RouteVehicleDriver_id=dn.RouteVehicleDriver_id,
-                CreatedAt__gt=dn.CreatedAt
-            ).order_by('CreatedAt').first()
-            if next_dn and next_dn.CreatedAt:
-                shift_expenses_qs = shift_expenses_qs.filter(CreatedAt__lt=next_dn.CreatedAt)
+            if dn.CreatedAt:
+                shift_expenses_qs = shift_expenses_qs.filter(CreatedAt__gte=dn.CreatedAt)
+                exp_next_dn = DeliveryNote.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver_id=dn.RouteVehicleDriver_id,
+                    CreatedAt__gt=dn.CreatedAt
+                ).exclude(
+                    Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')
+                ).order_by('CreatedAt').first()
+                if exp_next_dn and exp_next_dn.CreatedAt:
+                    shift_expenses_qs = shift_expenses_qs.filter(CreatedAt__lt=exp_next_dn.CreatedAt)
+            else:
+                shift_expenses_qs = shift_expenses_qs.filter(ExpenseDate=dn.DeliveryDate)
 
             travelling_ledger = (
                 Ledger.objects.filter(LedgerId=31).first()
