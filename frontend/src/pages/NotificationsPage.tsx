@@ -149,7 +149,7 @@ export const NotificationsPage: React.FC = () => {
             <td style="text-align:center;">${idx + 1}</td>
             <td><strong>${escapeHtml(a.customerName)}</strong>${a.phone ? `<br/><span style="color:#64748b;font-size:11px;">${escapeHtml(a.phone)}</span>` : ''}</td>
             <td style="text-align:center;">${cat}</td>
-            <td><strong>${escapeHtml(a.title)}</strong><br/><span style="color:#475569;font-size:11px;">${escapeHtml(a.message)}</span></td>
+            <td><strong>${escapeHtml(a.title)}</strong></td>
             <td style="text-align:center;">${dueFmt}</td>
             ${showAmountCol ? `<td style="text-align:right;">${amt}</td>` : ''}
             <td style="text-align:center;">${status}</td>
