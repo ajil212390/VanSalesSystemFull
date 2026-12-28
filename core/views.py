@@ -11835,8 +11835,8 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                     created_receipt_note_no = rn_no
                     created_transfer_dn_no = tdn_no
 
-            # Finalize Delivery Note status: RECEIPT_PENDING if cross-depot awaiting destination acceptance, else COMPLETED
-            if is_cross_depot:
+            # Finalize Delivery Note status: RECEIPT_PENDING only if a cross-depot ReceiptNote was actually created
+            if is_cross_depot and created_receipt_note_no:
                 dn.Status = 'RECEIPT_PENDING'
             else:
                 dn.Status = 'COMPLETED'
