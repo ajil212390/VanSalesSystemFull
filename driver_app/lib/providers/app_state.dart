@@ -336,11 +336,16 @@ class AppState extends ChangeNotifier {
   String vehicleNumber = '';
   String routeInfo = '';
   String endShiftStatus = 'ACTIVE';
-  bool get isShiftLocked =>
-      endShiftStatus.toUpperCase() == 'PENDING' ||
-      endShiftStatus.toUpperCase() == 'PENDING_APPROVAL' ||
-      endShiftStatus.toUpperCase() == 'SETTLED' ||
-      endShiftStatus.toUpperCase() == 'APPROVED';
+  bool get isShiftLocked {
+    final s = endShiftStatus.toUpperCase();
+    return s == 'PENDING' ||
+        s == 'PENDING_APPROVAL' ||
+        s == 'SETTLED' ||
+        s == 'APPROVED' ||
+        s == 'RECEIPT_PENDING' ||
+        s == 'AWAITING_RECEIPT' ||
+        s == 'COMPLETED';
+  }
   bool get isPendingApproval =>
       endShiftStatus.toUpperCase() == 'PENDING' ||
       endShiftStatus.toUpperCase() == 'PENDING_APPROVAL';
@@ -1393,6 +1398,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> deleteOrder(DeliveryOrder order) async {
+    if (isShiftLocked) return false;
     // Synchronize deletion to backend FIRST so failed cancels never vanish and reappear on next sync
     bool backendDeleted = false;
     try {
@@ -1445,6 +1451,7 @@ class AppState extends ChangeNotifier {
     double? cashAmount,
     double? upiAmount,
   }) async {
+    if (isShiftLocked) return false;
     final index = orders.indexWhere((o) => o.ticketId == ticketId);
     if (index == -1) return false;
 
@@ -1545,6 +1552,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> updateOrderAmount(String ticketId, double newAmount, {String? newPaymentMethod, double? cashAmount, double? upiAmount}) async {
+    if (isShiftLocked) return false;
     final index = orders.indexWhere((o) => o.ticketId == ticketId);
     if (index == -1) return false;
 

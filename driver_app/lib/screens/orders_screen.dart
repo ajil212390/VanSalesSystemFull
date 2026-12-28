@@ -1310,29 +1310,36 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                       ),
 
                       const SizedBox(width: 8),
-                      // Edit Button
+                      // Edit Button (disabled when shift is ended / awaiting approval)
                       InkWell(
-                        onTap: () => _showEditOrderModal(context, state, order),
+                        onTap: state.isShiftLocked ? null : () => _showEditOrderModal(context, state, order),
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
                           height: 36,
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFDF2F4),
+                            color: state.isShiftLocked ? const Color(0xFFF1F5F9) : const Color(0xFFFDF2F4),
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFF5C2CB), width: 1),
+                            border: Border.all(
+                              color: state.isShiftLocked ? const Color(0xFFE2E8F0) : const Color(0xFFF5C2CB),
+                              width: 1,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.edit_outlined, size: 15, color: Color(0xFF800020)),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 15,
+                                color: state.isShiftLocked ? const Color(0xFF94A3B8) : const Color(0xFF800020),
+                              ),
                               const SizedBox(width: 4),
                               Text(
                                 'Edit',
                                 style: GoogleFonts.inter(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF800020),
+                                  color: state.isShiftLocked ? const Color(0xFF94A3B8) : const Color(0xFF800020),
                                 ),
                               ),
                             ],
@@ -1341,20 +1348,27 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                       ),
                       const SizedBox(width: 8),
 
-                      // Delete Button
+                      // Delete Button (disabled when shift is ended / awaiting approval)
                       InkWell(
-                        onTap: () => _showDeleteOrderModal(context, state, order),
+                        onTap: state.isShiftLocked ? null : () => _showDeleteOrderModal(context, state, order),
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
                           height: 36,
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFFEF2F2),
+                            color: state.isShiftLocked ? const Color(0xFFF1F5F9) : const Color(0xFFFEF2F2),
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: const Color(0xFFFCA5A5), width: 1),
+                            border: Border.all(
+                              color: state.isShiftLocked ? const Color(0xFFE2E8F0) : const Color(0xFFFCA5A5),
+                              width: 1,
+                            ),
                           ),
-                          child: const Center(
-                            child: Icon(Icons.delete_outline_rounded, size: 16, color: Color(0xFF800020)),
+                          child: Center(
+                            child: Icon(
+                              Icons.delete_outline_rounded,
+                              size: 16,
+                              color: state.isShiftLocked ? const Color(0xFF94A3B8) : const Color(0xFF800020),
+                            ),
                           ),
                         ),
                       ),
@@ -1372,6 +1386,10 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
 
   // ================= 4. REDESIGNED EDIT POPUP WINDOW (MATCHING ADD DELIVERY SCREEN) =================
   void _showEditOrderModal(BuildContext context, AppState state, DeliveryOrder order) {
+    if (state.isShiftLocked) {
+      AppToast.error(context, 'Shift ended. Editing is disabled until a new allocation is assigned.');
+      return;
+    }
     // Clone items or match with active state cylinders
     final Map<int, DeliveryItem> editedItemsMap = {};
 
@@ -2213,6 +2231,10 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
 
   // ================= DELETE CONFIRMATION MODAL =================
   void _showDeleteOrderModal(BuildContext context, AppState state, DeliveryOrder order) {
+    if (state.isShiftLocked) {
+      AppToast.error(context, 'Shift ended. Deleting is disabled until a new allocation is assigned.');
+      return;
+    }
     HapticFeedback.mediumImpact();
     bool isDeleting = false;
 
