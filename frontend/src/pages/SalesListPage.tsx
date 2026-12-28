@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Text,
@@ -17,7 +17,8 @@ import {
   Divider,
   SegmentedControl,
   ThemeIcon,
-  Box } from '@mantine/core';
+  Box,
+  Pagination } from '@mantine/core';
 import {
   IconPlus,
   IconSearch,
@@ -304,6 +305,12 @@ export const SalesListPage: React.FC = () => {
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
   const [sortBy, setSortBy] = useState<string>('date_desc');
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const PAGE_SIZE = 50;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, statusFilter, typeFilter, paymentModeFilter, paymentGroupFilter, dateFilter, customStartDate, customEndDate, sortBy]);
 
   const openSaleId = searchParams.get('open_sale_id');
 
@@ -1126,7 +1133,7 @@ export const SalesListPage: React.FC = () => {
                   </Table.Td>
                 </Table.Tr>
               ) : (
-                filteredSales.map((sale: any) => {
+                filteredSales.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map((sale: any) => {
                   const isCredit = (sale.PaymentMethod || '').toUpperCase() === 'CREDIT';
                   const isPkg = isPackageSale(sale);
                   const invStr = String(sale.InvoiceNo || sale.SalesNo || '');
@@ -1499,6 +1506,30 @@ export const SalesListPage: React.FC = () => {
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
+
+        {!isLoading && filteredSales.length > PAGE_SIZE && (
+          <Group
+            justify="space-between"
+            align="center"
+            p="md"
+            style={{ borderTop: '1px solid #f1f5f9', backgroundColor: '#fafbfc' }}
+            wrap="wrap"
+            gap="sm"
+          >
+            <Text size="xs" c="#64748b" fw={600}>
+              Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredSales.length)} of {filteredSales.length} sales
+            </Text>
+            <Pagination
+              total={Math.ceil(filteredSales.length / PAGE_SIZE)}
+              value={currentPage}
+              onChange={setCurrentPage}
+              color="burgundy"
+              size="sm"
+              radius="md"
+              withEdges
+            />
+          </Group>
+        )}
       </Paper>
 
       {/* ── Delete Confirmation Modal ── */}
