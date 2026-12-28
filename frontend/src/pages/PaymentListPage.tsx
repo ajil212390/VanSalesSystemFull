@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Paper,
@@ -29,6 +29,7 @@ import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
 import { formatDateDDMMYY, DateInputDDMMYY } from '../components/DateInputDDMMYY';
+import { TablePagination } from '../components/TablePagination';
 
 interface PaymentLineItem {
   PaymentLineId?: number;
@@ -200,6 +201,18 @@ export const PaymentListPage: React.FC = () => {
 
     return result;
   }, [payments, searchQuery, paymentNumMap, dateFilter, customStartDate, customEndDate, sortBy, supplierLedgerIds, customerLedgerIds]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, dateFilter, customStartDate, customEndDate, sortBy]);
+
+  const paginatedPayments = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredPayments.slice(start, start + PAGE_SIZE);
+  }, [filteredPayments, currentPage]);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -404,7 +417,7 @@ export const PaymentListPage: React.FC = () => {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredPayments.map((item) => {
+                {paginatedPayments.map((item) => {
                   const firstLine = item.lines && item.lines.length > 0 ? item.lines[0] : null;
                   const dateStr = item.payment_date || (item.CreatedAt
                     ? new Date(item.CreatedAt).toISOString().split('T')[0]
@@ -493,6 +506,15 @@ export const PaymentListPage: React.FC = () => {
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && (
+          <TablePagination
+            totalItems={filteredPayments.length}
+            currentPage={currentPage}
+            pageSize={PAGE_SIZE}
+            onChange={setCurrentPage}
+            label="payments"
+          />
         )}
       </Paper>
 

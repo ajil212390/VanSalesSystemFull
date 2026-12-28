@@ -42,6 +42,7 @@ import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { DateInputDDMMYY, formatDateDDMMYY } from '../components/DateInputDDMMYY';
+import { TablePagination } from '../components/TablePagination';
 
 interface EmptyBreakdownItem {
   product: string;
@@ -573,6 +574,18 @@ export const ReceiptNotesPage: React.FC = () => {
       return bId - aId;
     });
   }, [receiptNotes, searchQuery, statusFilter, dateFilter, customStartDate, customEndDate]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, dateFilter, customStartDate, customEndDate]);
+
+  const paginatedNotes = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredNotes.slice(start, start + PAGE_SIZE);
+  }, [filteredNotes, currentPage]);
 
   // Real KPI Metrics derived from live backend data
   const settledCount = receiptNotes.filter((n) => n.status === 'settled').length;
@@ -1577,7 +1590,7 @@ export const ReceiptNotesPage: React.FC = () => {
               </Table.Thead>
 
               <Table.Tbody>
-                {filteredNotes.map((note) => {
+                {paginatedNotes.map((note) => {
                   const isPending = note.status === 'pending';
                   const isSuppRefill = note.deliveryNoteRef === 'Refill Outward' ||
                     (note.notes || '').includes('SUPPLIER REFILL') ||
@@ -1792,6 +1805,15 @@ export const ReceiptNotesPage: React.FC = () => {
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && (
+          <TablePagination
+            totalItems={filteredNotes.length}
+            currentPage={currentPage}
+            pageSize={PAGE_SIZE}
+            onChange={setCurrentPage}
+            label="receipt notes"
+          />
         )}
       </Paper>
 

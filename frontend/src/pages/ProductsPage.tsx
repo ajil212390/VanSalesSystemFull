@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Paper,
@@ -28,6 +28,7 @@ import { notifications } from '@mantine/notifications';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
+import { TablePagination } from '../components/TablePagination';
 
 interface ProductItem {
   ProductId: number;
@@ -289,6 +290,18 @@ export const ProductsPage: React.FC = () => {
       return matchesSearch && matchesCat;
     });
   }, [products, searchQuery, selectedCategoryFilter]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedCategoryFilter]);
+
+  const paginatedProducts = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredProducts.slice(start, start + PAGE_SIZE);
+  }, [filteredProducts, currentPage]);
 
   // Options for Dropdowns
   const categoryOptions = useMemo(() => {
@@ -771,7 +784,7 @@ export const ProductsPage: React.FC = () => {
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
-                      {filteredProducts.map((product) => {
+                      {paginatedProducts.map((product) => {
                         const isBlockDelete = Boolean(product.delete_block_reason);
                         return (
                           <Table.Tr key={product.ProductId}>
@@ -893,6 +906,15 @@ export const ProductsPage: React.FC = () => {
                   </Table>
                 </Table.ScrollContainer>
 
+              )}
+              {!isLoadingProducts && (
+                <TablePagination
+                  totalItems={filteredProducts.length}
+                  currentPage={currentPage}
+                  pageSize={PAGE_SIZE}
+                  onChange={setCurrentPage}
+                  label="products"
+                />
               )}
             </Paper>
           )}

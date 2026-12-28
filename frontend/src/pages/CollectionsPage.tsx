@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Box,
   Button,
@@ -41,6 +41,7 @@ import { useQuery } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { formatDateDDMMYY } from '../components/DateInputDDMMYY';
+import { TablePagination } from '../components/TablePagination';
 
 interface CollectionItem {
   id: string;
@@ -637,6 +638,18 @@ export const CollectionsPage: React.FC = () => {
       return true;
     });
   }, [baseFilteredCollections, modeFilter]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [baseFilteredCollections, modeFilter]);
+
+  const paginatedCollections = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredCollections.slice(start, start + PAGE_SIZE);
+  }, [filteredCollections, currentPage]);
 
   // Human-readable Period Label for Statement Header
   const periodLabel = useMemo(() => {
@@ -1324,7 +1337,7 @@ export const CollectionsPage: React.FC = () => {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredCollections.map((item) => (
+                {paginatedCollections.map((item) => (
                   <Table.Tr key={item.id}>
                     {/* Date */}
                     <Table.Td style={{ fontSize: 13, color: '#334155' }}>
@@ -1508,6 +1521,15 @@ export const CollectionsPage: React.FC = () => {
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && (
+          <TablePagination
+            totalItems={filteredCollections.length}
+            currentPage={currentPage}
+            pageSize={PAGE_SIZE}
+            onChange={setCurrentPage}
+            label="collections"
+          />
         )}
       </Paper>
 

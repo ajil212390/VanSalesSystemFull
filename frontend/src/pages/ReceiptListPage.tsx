@@ -632,7 +632,7 @@ export const ReceiptListPage: React.FC = () => {
             </Table>
           </Table.ScrollContainer>
         )}
-        {!isLoading && filteredReceipts.length > 0 && (
+        {!isLoading && filteredReceipts.length > PAGE_SIZE && (
           <Group
             justify="space-between"
             align="center"

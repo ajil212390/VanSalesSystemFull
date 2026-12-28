@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Text,
@@ -38,6 +38,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { DateInputDDMMYY, formatDateDDMMYY } from '../components/DateInputDDMMYY';
+import { TablePagination } from '../components/TablePagination';
 
 // Clean, concise reference formatter e.g. PUR-20261111-0001 -> PUR-0001, PAY-SAL-... -> PAY-0001
 const formatShortRef = (raw: string | null | undefined): string => {
@@ -228,6 +229,18 @@ export const PayablesReportPage: React.FC = () => {
         c.city.toLowerCase().includes(q)
     );
   }, [creditorsList, searchQuery]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery]);
+
+  const paginatedCreditors = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredCreditors.slice(start, start + PAGE_SIZE);
+  }, [filteredCreditors, currentPage]);
 
   // Summary Totals
   const totalOpeningSum = useMemo(() => {
@@ -924,7 +937,7 @@ export const PayablesReportPage: React.FC = () => {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredCreditors.map((creditor) => (
+                {paginatedCreditors.map((creditor) => (
                   <Table.Tr
                     key={creditor.id}
                     style={{ cursor: 'pointer', height: 48 }}
@@ -1036,6 +1049,15 @@ export const PayablesReportPage: React.FC = () => {
               </Table.Tfoot>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && (
+          <TablePagination
+            totalItems={filteredCreditors.length}
+            currentPage={currentPage}
+            pageSize={PAGE_SIZE}
+            onChange={setCurrentPage}
+            label="suppliers"
+          />
         )}
       </Paper>
 

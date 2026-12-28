@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Paper,
@@ -29,6 +29,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
+import { TablePagination } from '../components/TablePagination';
 
 interface AllocationItem {
   RouteVehicleDriverId: number;
@@ -96,6 +97,18 @@ export const AllocationsPage: React.FC = () => {
       (a.Narration && a.Narration.toLowerCase().includes(q))
     );
   }, [allocations, searchQuery]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery]);
+
+  const paginatedAllocations = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredAllocations.slice(start, start + PAGE_SIZE);
+  }, [filteredAllocations, currentPage]);
 
   // 2. Fetch dropdown options (Routes, Vehicles, Drivers)
   const { data: routes = [] } = useQuery<any[]>({
@@ -621,7 +634,7 @@ export const AllocationsPage: React.FC = () => {
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {filteredAllocations.map((a) => (
+                  {paginatedAllocations.map((a) => (
                     <Table.Tr key={a.RouteVehicleDriverId}>
                       <Table.Td style={{ fontWeight: 600 }}>{a.RouteName || `Route #${a.Route}`}</Table.Td>
                       <Table.Td>{a.VehicleNumber || `Vehicle #${a.Vehicle}`}</Table.Td>
@@ -702,6 +715,15 @@ export const AllocationsPage: React.FC = () => {
                 </Table.Tbody>
               </Table>
             </Table.ScrollContainer>
+          )}
+          {!isLoading && (
+            <TablePagination
+              totalItems={filteredAllocations.length}
+              currentPage={currentPage}
+              pageSize={PAGE_SIZE}
+              onChange={setCurrentPage}
+              label="allocations"
+            />
           )}
           </Paper>
         )}

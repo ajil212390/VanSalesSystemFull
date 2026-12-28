@@ -450,7 +450,7 @@ export const NotificationsPage: React.FC = () => {
             </Table>
           </Table.ScrollContainer>
         )}
-        {!isLoading && filteredAlerts.length > 0 && (
+        {!isLoading && filteredAlerts.length > PAGE_SIZE && (
           <Group
             justify="space-between"
             align="center"

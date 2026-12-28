@@ -38,6 +38,7 @@ import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
+import { TablePagination } from '../components/TablePagination';
 import { DateInputDDMMYY, formatDateDDMMYY } from '../components/DateInputDDMMYY';
 
 interface DeliveryNoteLineItem {
@@ -449,6 +450,18 @@ export const DeliveryNotesPage: React.FC = () => {
       );
     });
   }, [deliveryNotes, searchQuery, dateFilter, customStartDate, customEndDate, selectedGodownFilter]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, dateFilter, customStartDate, customEndDate, selectedGodownFilter]);
+
+  const paginatedNotes = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredNotes.slice(start, start + PAGE_SIZE);
+  }, [filteredNotes, currentPage]);
 
   const totalLoadedCylinders = useMemo(() => {
     return deliveryNotes.reduce((acc, dn) => acc + (dn.total_cylinders || 0), 0);
@@ -927,7 +940,7 @@ export const DeliveryNotesPage: React.FC = () => {
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {filteredNotes.map((dn) => (
+                  {paginatedNotes.map((dn) => (
                     <Table.Tr key={dn.DeliveryNoteId}>
                       <Table.Td fw={700} style={{ color: '#800020', fontSize: 13 }}>
                         {dn.DeliveryNoteNo}
@@ -1060,6 +1073,15 @@ export const DeliveryNotesPage: React.FC = () => {
                   ))}
                 </Table.Tbody>
               </Table>
+            )}
+            {!isLoading && (
+              <TablePagination
+                totalItems={filteredNotes.length}
+                currentPage={currentPage}
+                pageSize={PAGE_SIZE}
+                onChange={setCurrentPage}
+                label="delivery notes"
+              />
             )}
           </Paper>
         </>

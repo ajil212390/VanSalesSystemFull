@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Paper,
@@ -28,6 +28,7 @@ import { notifications } from '@mantine/notifications';
 import { apiClient } from '../api/client';
 import { DeleteConfirmModal } from '../components/DeleteConfirmModal';
 import { formatDateDDMMYY, DateInputDDMMYY } from '../components/DateInputDDMMYY';
+import { TablePagination } from '../components/TablePagination';
 
 interface PurchaseItem {
   PurchaseId: number;
@@ -142,6 +143,18 @@ export const PurchaseListPage: React.FC = () => {
 
     return result;
   }, [purchases, searchQuery, dateFilter, customStartDate, customEndDate, sortBy]);
+
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, dateFilter, customStartDate, customEndDate, sortBy]);
+
+  const paginatedPurchases = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredPurchases.slice(start, start + PAGE_SIZE);
+  }, [filteredPurchases, currentPage]);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
@@ -353,7 +366,7 @@ export const PurchaseListPage: React.FC = () => {
               </Table.Thead>
 
               <Table.Tbody>
-                {filteredPurchases.map((item) => (
+                {paginatedPurchases.map((item) => (
                   <Table.Tr key={item.PurchaseId}>
                     <Table.Td>
                       <Group gap={8} wrap="nowrap" align="flex-start">
@@ -474,6 +487,15 @@ export const PurchaseListPage: React.FC = () => {
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && (
+          <TablePagination
+            totalItems={filteredPurchases.length}
+            currentPage={currentPage}
+            pageSize={PAGE_SIZE}
+            onChange={setCurrentPage}
+            label="purchases"
+          />
         )}
       </Paper>
 
