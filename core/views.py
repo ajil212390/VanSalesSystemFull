@@ -6755,7 +6755,8 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                     Q(TransactionType='DELIVERY_NOTE', OutQty__gt=0)
                 ).aggregate(tot=Sum('OutQty'))['tot'] or Decimal('0.00')
                 g_cum_out = max(Decimal('0.00'), g_cum_gross_out - g_cum_return_full)
-                g_qty_val = max(Decimal('0.00'), g_cum_in - g_cum_out)
+                # Closing stock MUST include returned/transferred full cylinders even when gross_out < return_full (e.g. cross-depot receipt into Thalassery)
+                g_qty_val = max(Decimal('0.00'), g_cum_in + g_cum_return_full - g_cum_gross_out)
                 p_godown_filled += g_qty_val
 
                 # Empty Inward for selected period
@@ -9518,6 +9519,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
             total_loaded = 0
             total_delivered = 0
             lines_list = []
+            shift_sales_list = []
 
             rem_text = n.Remarks or ''
             is_supp_refill = ('[SUPPLIER REFILL' in rem_text or 'Supplier' in rem_text) and not m_dn
@@ -9649,12 +9651,45 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                     shift_standalone_pmts.append(sp)
 
                 for sp in shift_standalone_pmts:
+                    sp_c = 0.0
+                    sp_u = 0.0
                     for spl in sp.lines.all():
                         sp_pm = (spl.PaymentMode or '').upper()
                         if 'UPI' in sp_pm or 'BANK' in sp_pm or 'ONLINE' in sp_pm:
-                            b_coll += float(spl.Amount or 0)
+                            sp_u += float(spl.Amount or 0)
                         else:
-                            c_coll += float(spl.Amount or 0)
+                            sp_c += float(spl.Amount or 0)
+                    c_coll += sp_c
+                    b_coll += sp_u
+
+                # Build itemized sales & receipts list for the Receipt Note inspection modal
+                for s in sales_qs.select_related('CustomerLedger').order_by('-SalesId'):
+                    g_tot = float(s.GrandTotal or 0)
+                    p_amt = float(s.PaidAmount if s.PaidAmount is not None else 0)
+                    shift_sales_list.append({
+                        'id': f'sale-{s.SalesId}',
+                        'invoice_no': s.InvoiceNo or s.SalesNo or f'SAL-{s.SalesId}',
+                        'customer_name': s.CustomerLedger.LedgerName if s.CustomerLedger else 'Walk-in Customer',
+                        'payment_method': (s.PaymentMethod or 'Cash').upper(),
+                        'grand_total': g_tot,
+                        'paid_amount': p_amt,
+                        'is_receipt': False,
+                        'status': s.Status or 'COMPLETED',
+                    })
+                for sp in shift_standalone_pmts:
+                    sp_modes = [((spl.PaymentMode or 'Cash').upper()) for spl in sp.lines.all()]
+                    sp_mode_label = 'SPLIT' if (any('UPI' in m or 'BANK' in m or 'ONLINE' in m for m in sp_modes) and any('CASH' in m for m in sp_modes)) else ('UPI' if any('UPI' in m or 'BANK' in m or 'ONLINE' in m for m in sp_modes) else 'CASH')
+                    sp_amt = float(sp.Amount or 0)
+                    shift_sales_list.append({
+                        'id': f'rcpt-{sp.PaymentId}',
+                        'invoice_no': sp.PaymentNo or sp.ReferenceNumber or f'TREC-{sp.PaymentId}',
+                        'customer_name': sp.PartyLedger.LedgerName if sp.PartyLedger else 'Customer',
+                        'payment_method': sp_mode_label,
+                        'grand_total': sp_amt,
+                        'paid_amount': sp_amt,
+                        'is_receipt': True,
+                        'status': sp.Status or 'PENDING',
+                    })
 
                 cash_amt = c_coll
                 bank_amt = b_coll
@@ -9813,6 +9848,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                 'emptyBreakdown': empty_breakdown,
                 'filledBreakdown': full_breakdown,
                 'lines': lines_list,
+                'sales': shift_sales_list,
                 'grossCollected': gross_amt,
                 'cashCollected': cash_amt,
                 'bankCollected': bank_amt,

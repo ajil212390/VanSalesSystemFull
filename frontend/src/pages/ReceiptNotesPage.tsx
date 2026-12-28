@@ -87,6 +87,16 @@ interface ReceiptNoteItem {
   canVerify?: boolean;
   status: 'pending' | 'settled';
   notes?: string;
+  sales?: Array<{
+    id: string;
+    invoice_no: string;
+    customer_name: string;
+    payment_method: string;
+    grand_total: number;
+    paid_amount: number;
+    is_receipt: boolean;
+    status: string;
+  }>;
 }
 
 export const ReceiptNotesPage: React.FC = () => {
@@ -1135,6 +1145,70 @@ export const ReceiptNotesPage: React.FC = () => {
                               <Text size="sm" fw={800} c="#800020">₹{selectedNote.cashCollected.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</Text>
                             </Group>
                           </Paper>
+                        )}
+
+                        {selectedNote.sales && selectedNote.sales.length > 0 && (
+                          <>
+                            <Divider label={`Trip Sales & Receipts (${selectedNote.sales.length})`} labelPosition="left" />
+                            <Paper withBorder radius="sm" style={{ borderColor: '#e2e8f0', overflow: 'hidden' }}>
+                              <Table.ScrollContainer minWidth={560}>
+                                <Table verticalSpacing="xs" horizontalSpacing="sm" highlightOnHover>
+                                  <Table.Thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                    <Table.Tr>
+                                      <Table.Th style={{ fontSize: 10.5, fontWeight: 700, color: '#800020', textTransform: 'uppercase' }}>
+                                        Invoice / Ref #
+                                      </Table.Th>
+                                      <Table.Th style={{ fontSize: 10.5, fontWeight: 700, color: '#800020', textTransform: 'uppercase' }}>
+                                        Customer
+                                      </Table.Th>
+                                      <Table.Th style={{ fontSize: 10.5, fontWeight: 700, color: '#800020', textTransform: 'uppercase', textAlign: 'center' }}>
+                                        Payment Mode
+                                      </Table.Th>
+                                      <Table.Th style={{ fontSize: 10.5, fontWeight: 700, color: '#800020', textTransform: 'uppercase', textAlign: 'right' }}>
+                                        Amount (₹)
+                                      </Table.Th>
+                                    </Table.Tr>
+                                  </Table.Thead>
+                                  <Table.Tbody>
+                                    {selectedNote.sales.map((s) => {
+                                      const isUnpaid = !s.is_receipt && Number(s.paid_amount || 0) <= 0;
+                                      const isPaidInFull = s.is_receipt || (Number(s.grand_total || 0) > 0 && Number(s.paid_amount || 0) >= Number(s.grand_total || 0));
+                                      return (
+                                        <Table.Tr key={s.id}>
+                                          <Table.Td>
+                                            <Text size="xs" fw={700} c="#0f172a">{s.invoice_no}</Text>
+                                            <Text size="10px" c={s.is_receipt ? '#16a34a' : '#64748b'} fw={600}>
+                                              {s.is_receipt ? 'Receipt • ' : ''}{s.status}
+                                            </Text>
+                                          </Table.Td>
+                                          <Table.Td>
+                                            <Text size="xs" fw={600} c="#1e293b">{s.customer_name}</Text>
+                                          </Table.Td>
+                                          <Table.Td style={{ textAlign: 'center' }}>
+                                            <Badge size="xs" variant="light" color="gray" styles={{ root: { fontWeight: 700 } }}>
+                                              {s.payment_method}
+                                            </Badge>
+                                          </Table.Td>
+                                          <Table.Td style={{ textAlign: 'right' }}>
+                                            <Text size="xs" fw={800} c="#0f172a" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                              ₹{Number(s.grand_total || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </Text>
+                                            <Text size="10px" fw={700} c={isUnpaid ? '#dc2626' : '#16a34a'}>
+                                              {s.is_receipt || isPaidInFull
+                                                ? 'PAID IN FULL'
+                                                : isUnpaid
+                                                ? 'UNPAID (CREDIT)'
+                                                : `Collected: ₹${Number(s.paid_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                            </Text>
+                                          </Table.Td>
+                                        </Table.Tr>
+                                      );
+                                    })}
+                                  </Table.Tbody>
+                                </Table>
+                              </Table.ScrollContainer>
+                            </Paper>
+                          </>
                         )}
 
                         {selectedNote.notes && (
