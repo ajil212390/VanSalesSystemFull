@@ -18,6 +18,7 @@ import {
   CloseButton,
   Modal,
   ThemeIcon,
+  Pagination,
 } from '@mantine/core';
 import {
   IconSearch,
@@ -90,11 +91,12 @@ export const LedgerAnalysisPage: React.FC = () => {
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string | null>(null);
   const [selectedRouteFilter, setSelectedRouteFilter] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<string>('name_asc');
-  const [visibleCount, setVisibleCount] = useState<number>(100);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const PAGE_SIZE = 50;
 
   // Reset visible limit to 100 whenever filters or search query change
   useEffect(() => {
-    setVisibleCount(100);
+    setCurrentPage(1);
   }, [searchQuery, selectedGroupFilter, selectedRouteFilter, sortBy]);
 
   // Statement Filters
@@ -334,10 +336,11 @@ export const LedgerAnalysisPage: React.FC = () => {
     return list;
   }, [ledgers, searchQuery, selectedGroupFilter, selectedRouteFilter, sortBy]);
 
-  // Sliced list for smooth progressive loading (100 accounts at a time)
+  // Sliced list for crisp 50-per-page pagination
   const visibleLedgers = useMemo(() => {
-    return filteredLedgers.slice(0, visibleCount);
-  }, [filteredLedgers, visibleCount]);
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredLedgers.slice(start, start + PAGE_SIZE);
+  }, [filteredLedgers, currentPage]);
 
   // Overall Financial Totals matching Accounts Page Strip
   const financialTotals = useMemo(() => {
@@ -1843,42 +1846,33 @@ export const LedgerAnalysisPage: React.FC = () => {
                         </Table.Tr>
                       );
                     })}
-
-                    {filteredLedgers.length > visibleCount && (
-                      <Table.Tr style={{ backgroundColor: '#fbf0f2' }}>
-                        <Table.Td colSpan={8} style={{ textAlign: 'center', padding: '14px 16px' }}>
-                          <Group justify="center" gap="md" wrap="wrap">
-                            <Text size="xs" fw={600} c="#800020">
-                              Showing {visibleLedgers.length} of {filteredLedgers.length} accounts
-                            </Text>
-                            <Button
-                              size="xs"
-                              variant="filled"
-                              color="burgundy"
-                              radius="md"
-                              onClick={() => setVisibleCount((prev) => prev + 100)}
-                              style={{ backgroundColor: '#800020', fontWeight: 600 }}
-                            >
-                              Load Next 100 Accounts
-                            </Button>
-                            {filteredLedgers.length - visibleCount > 100 && (
-                              <Button
-                                size="xs"
-                                variant="subtle"
-                                color="gray"
-                                radius="md"
-                                onClick={() => setVisibleCount(filteredLedgers.length)}
-                              >
-                                Show All ({filteredLedgers.length})
-                              </Button>
-                            )}
-                          </Group>
-                        </Table.Td>
-                      </Table.Tr>
-                    )}
                   </Table.Tbody>
                 </Table>
               </Table.ScrollContainer>
+            )}
+
+            {!isLoading && filteredLedgers.length > PAGE_SIZE && (
+              <Group
+                justify="space-between"
+                align="center"
+                p="md"
+                style={{ borderTop: '1px solid #f1f5f9', backgroundColor: '#fafbfc' }}
+                wrap="wrap"
+                gap="sm"
+              >
+                <Text size="xs" c="#64748b" fw={600}>
+                  Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredLedgers.length)} of {filteredLedgers.length} ledgers
+                </Text>
+                <Pagination
+                  total={Math.ceil(filteredLedgers.length / PAGE_SIZE)}
+                  value={currentPage}
+                  onChange={setCurrentPage}
+                  color="burgundy"
+                  size="sm"
+                  radius="md"
+                  withEdges
+                />
+              </Group>
             )}
           </Paper>
     </Stack>

@@ -170,7 +170,15 @@ export const DeliveryNotesPage: React.FC = () => {
         .map((d) => Number(d.RouteVehicleDriver))
     );
 
-    const vanOpts = allocations.map((a: any) => {
+    const vanOpts = allocations
+      .filter((a: any) => {
+        if (editingNote && Number(editingNote.RouteVehicleDriver) === Number(a.RouteVehicleDriverId)) {
+          return true;
+        }
+        const hay = `${a.VehicleNumber || ''} ${a.DriverName || ''} ${a.RouteName || ''}`.toLowerCase();
+        return !hay.includes('office') && !hay.includes('sale point') && !hay.includes('salepoint');
+      })
+      .map((a: any) => {
       const isLoaded = loadedRvdIds.has(Number(a.RouteVehicleDriverId));
       return {
         value: String(a.RouteVehicleDriverId),
