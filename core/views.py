@@ -10162,6 +10162,12 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
+        company_id = instance.CompanyId or getattr(request.user, 'CompanyId', 1) or 1
+        rn_no = instance.ReceiptNoteNo
+        remarks = instance.Remarks or ''
+        m_dn = re.search(r'\(Shift DN ID:\s*(\d+)\)', remarks)
+        shift_dn_id = int(m_dn.group(1)) if m_dn else None
+
         with transaction.atomic():
             StockMovement.objects.filter(
                 Q(TransactionType__in=[
@@ -10172,12 +10178,49 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                     'GODOWN_RETURN_FULL',
                     'GODOWN_RETURN_EMPTY',
                     'SUPPLIER_EMPTY_DISPATCH',
+                    'TRANSFER_IN',
                 ]) &
-                (Q(ReferenceId=instance.ReceiptNoteId) | Q(TransactionNo=instance.ReceiptNoteNo)),
-                CompanyId=instance.CompanyId or 1
+                (Q(ReferenceId=instance.ReceiptNoteId) | Q(TransactionNo=rn_no)),
+                CompanyId=company_id
             ).delete()
             instance.lines.all().delete()
             instance.delete()
+
+            # Also remove any linked cross-depot Transfer Delivery Note (TDN-...)
+            linked_tdns = DeliveryNote.objects.filter(
+                CompanyId=company_id,
+                DeliveryNoteNo__startswith='TDN-',
+                Remarks__icontains=f"Pending Receipt Note: {rn_no}"
+            )
+            for tdn in linked_tdns:
+                StockMovement.objects.filter(
+                    CompanyId=company_id,
+                    ReferenceId=tdn.DeliveryNoteId,
+                    TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'TRANSFER_OUT']
+                ).delete()
+                tdn.lines.all().delete()
+            linked_tdns.delete()
+
+            # If this Receipt Note came from a cross-depot End Allocation shift, revert that shift back to PENDING_APPROVAL
+            reverted_shift_no = None
+            if shift_dn_id:
+                shift_dn = DeliveryNote.objects.select_for_update().filter(
+                    CompanyId=company_id,
+                    DeliveryNoteId=shift_dn_id
+                ).first()
+                if shift_dn and (shift_dn.Status or '').upper() in ('COMPLETED', 'SETTLED', 'RECEIPT_PENDING'):
+                    reverted_shift_no = shift_dn.DeliveryNoteNo
+                    EndRouteDriverViewSet.revert_approved_shift_dn(shift_dn, company_id)
+
+        if reverted_shift_no:
+            return Response(
+                {
+                    'deleted': True,
+                    'reverted_shift_id': shift_dn_id,
+                    'message': f'Receipt Note {rn_no} deleted, godown stock reversed, and shift {reverted_shift_no} moved back to Pending End Allocations.'
+                },
+                status=status.HTTP_200_OK
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=['get'], url_path='pdf', permission_classes=[AllowAny], authentication_classes=[])
@@ -11302,216 +11345,23 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_200_OK,
             )
 
+        # For cross-depot shifts, require deleting the settled Receipt Note first so stock & status stay strictly in sync
+        settled_cross_rn = ReceiptNote.objects.filter(
+            CompanyId=company_id,
+            Remarks__icontains=f"Shift DN ID: {dn.DeliveryNoteId}",
+            Status__in=['COMPLETED', 'SETTLED'],
+        ).first()
+        if settled_cross_rn:
+            return Response(
+                {'detail': f'Please delete Receipt Note {settled_cross_rn.ReceiptNoteNo} first before reverting this end allocation.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         # Approved End Allocation: Revert settlement back to PENDING_APPROVAL (Pending Verification)
         # Reverses godown unload stock movements, accounting vouchers, and receipt approvals,
         # while keeping the Delivery Note, morning load, driver sales, receipts, and expenses intact.
         with transaction.atomic():
-            dn_id = dn.DeliveryNoteId
-            rvd_id = dn.RouteVehicleDriver_id
-            dn_created_at = dn.CreatedAt
-            dn_delivery_date = dn.DeliveryDate
-
-            # 1. Remove only settlement unload/return stock movements & cross-depot transfers (keep morning DELIVERY_NOTE load)
-            StockMovement.objects.filter(
-                CompanyId=company_id,
-                ReferenceId=dn_id,
-                TransactionType__in=[
-                    'VAN_UNLOAD_FULL',
-                    'GODOWN_RETURN_FULL',
-                    'VAN_UNLOAD_EMPTY',
-                    'GODOWN_RETURN_EMPTY',
-                ]
-            ).delete()
-            StockMovement.objects.filter(
-                CompanyId=company_id,
-                TransactionNo=f"ERD-{dn_id}"
-            ).delete()
-
-            cross_rns = ReceiptNote.objects.filter(
-                CompanyId=company_id,
-                Remarks__icontains=f"Shift DN ID: {dn_id}"
-            )
-            for crn in cross_rns:
-                StockMovement.objects.filter(ReferenceId=crn.ReceiptNoteId, TransactionType__in=['RECEIPT_NOTE', 'TRANSFER_IN']).delete()
-                crn.lines.all().delete()
-            cross_rns.delete()
-
-            cross_tdns = DeliveryNote.objects.filter(
-                CompanyId=company_id,
-                DeliveryNoteNo__startswith='TDN-',
-                Remarks__icontains=f"Shift DN ID: {dn_id}"
-            )
-            for ctdn in cross_tdns:
-                StockMovement.objects.filter(ReferenceId=ctdn.DeliveryNoteId, TransactionType__in=['DELIVERY_NOTE', 'TRANSFER_OUT']).delete()
-                ctdn.lines.all().delete()
-            cross_tdns.delete()
-
-            # 2. Match all Sales belonging to this shift (matching settle() scoping, excluding Office/Godown sales)
-            prev_dn = DeliveryNote.objects.filter(
-                CompanyId=company_id,
-                RouteVehicleDriver_id=rvd_id,
-                DeliveryNoteId__lt=dn_id
-            ).exclude(
-                Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')
-            ).order_by('-DeliveryNoteId').first()
-
-            next_dn = DeliveryNote.objects.filter(
-                CompanyId=company_id,
-                RouteVehicleDriver_id=rvd_id,
-                DeliveryNoteId__gt=dn_id
-            ).exclude(
-                Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')
-            ).order_by('DeliveryNoteId').first()
-
-            sales_qs = Sales.objects.filter(
-                CompanyId=company_id,
-                RouteVehicleDriver_id=rvd_id,
-            ).exclude(
-                Q(InvoiceNo__startswith='INVM-') | Q(InvoiceNo__startswith='INVT-') | Q(InvoiceNo__startswith='INV-OFF-')
-            )
-
-            sales_qs = sales_qs.filter(
-                Q(RouteTripId=dn_id) |
-                (Q(RouteTripId__isnull=True) & (
-                    Q(CreatedAt__gte=dn_created_at) if dn_created_at else Q(SalesDate=dn_delivery_date)
-                ))
-            )
-            if prev_dn and prev_dn.CreatedAt:
-                sales_qs = sales_qs.filter(
-                    Q(RouteTripId=dn_id) |
-                    (Q(RouteTripId__isnull=True) & Q(CreatedAt__gt=prev_dn.CreatedAt))
-                )
-            if next_dn and next_dn.CreatedAt:
-                sales_qs = sales_qs.filter(
-                    Q(RouteTripId=dn_id) |
-                    (Q(RouteTripId__isnull=True) & Q(CreatedAt__lt=next_dn.CreatedAt))
-                )
-
-            sales_list = list(sales_qs)
-            sale_ids = [s.SalesId for s in sales_list]
-            sale_refs = set()
-            affected_ledgers = {24, 56, 20, 22, 23, 35}
-            for s in sales_list:
-                if s.CustomerLedger_id:
-                    affected_ledgers.add(s.CustomerLedger_id)
-                if s.InvoiceNo:
-                    sale_refs.add(str(s.InvoiceNo).strip())
-                if s.SalesNo:
-                    sale_refs.add(str(s.SalesNo).strip())
-
-            # 3. Remove Sale Vouchers & SHIFT-VCH and revert Sales back to PENDING (keep Sales & StockMovements)
-            if sale_ids:
-                vouchers = Voucher.objects.filter(CompanyId=company_id, ReferenceTable='Sales', ReferenceId__in=sale_ids)
-                for v in vouchers:
-                    v.lines.all().delete()
-                vouchers.delete()
-                Sales.objects.filter(SalesId__in=sale_ids).update(
-                    IsApproved=False,
-                    Status='PENDING',
-                    ApprovedBy=None,
-                    ApprovedAt=None,
-                )
-
-            shift_vchs = Voucher.objects.filter(CompanyId=company_id, VoucherNo=f"SHIFT-VCH-{dn_id}")
-            for sv in shift_vchs:
-                sv.lines.all().delete()
-            shift_vchs.delete()
-
-            # 4. Collect shift Payments (receipts) and RouteExpense settlement payments
-            pmt_ids_for_shift = set(
-                Payment.objects.filter(DeliveryNoteId=dn_id).values_list('PaymentId', flat=True)
-            )
-            if rvd_id:
-                rvd_pmts = Payment.objects.filter(Narration__icontains=f"[RVD:{rvd_id}]")
-                if dn_created_at:
-                    rvd_pmts = rvd_pmts.filter(CreatedAt__gte=dn_created_at)
-                if next_dn and next_dn.CreatedAt:
-                    rvd_pmts = rvd_pmts.filter(CreatedAt__lt=next_dn.CreatedAt)
-                pmt_ids_for_shift.update(rvd_pmts.values_list('PaymentId', flat=True))
-
-            if sale_refs:
-                alloc_pmt_ids = BillwiseAllocation.objects.filter(
-                    ReferenceTable__in=['Receipt', 'Payment'],
-                    BillReference__in=list(sale_refs)
-                ).values_list('ReferenceId', flat=True)
-                pmt_ids_for_shift.update(pid for pid in alloc_pmt_ids if pid)
-
-            for sid in sale_ids:
-                auto_pmts = Payment.objects.filter(
-                    Narration__icontains=f"Auto-receipt for Sale #{sid}"
-                ).values_list('PaymentId', flat=True)
-                pmt_ids_for_shift.update(auto_pmts)
-
-            # Unlink RouteExpenses and collect their settlement EXP-PAY payments for deletion (keep RouteExpense rows)
-            exp_pmt_ids = set()
-            exp_qs = RouteExpense.objects.filter(
-                CompanyId=company_id,
-                RouteVehicleDriver_id=rvd_id,
-            )
-            if dn_created_at:
-                exp_qs = exp_qs.filter(Q(CreatedAt__gte=dn_created_at) | Q(ExpenseDate=dn_delivery_date))
-            else:
-                exp_qs = exp_qs.filter(ExpenseDate=dn_delivery_date)
-            if next_dn and next_dn.CreatedAt:
-                exp_qs = exp_qs.filter(CreatedAt__lt=next_dn.CreatedAt)
-
-            for exp in exp_qs:
-                if exp.Payment_id:
-                    exp_pmt_ids.add(exp.Payment_id)
-                    exp.Payment = None
-                    exp.save(update_fields=['Payment'])
-
-            all_pmt_ids = pmt_ids_for_shift | exp_pmt_ids
-            if all_pmt_ids:
-                pmts_list = list(
-                    Payment.objects.filter(PaymentId__in=list(all_pmt_ids)).prefetch_related('lines__Ledger')
-                )
-                adj_pmt_ids = []
-                revert_pmt_ids = []
-                for pmt in pmts_list:
-                    if pmt.PartyLedger_id:
-                        affected_ledgers.add(pmt.PartyLedger_id)
-                    for pl in pmt.lines.all():
-                        if pl.Ledger_id:
-                            affected_ledgers.add(pl.Ledger_id)
-                    if pmt.PaymentId in exp_pmt_ids or '[SHIFT_ADJ]' in (pmt.Narration or ''):
-                        adj_pmt_ids.append(pmt.PaymentId)
-                    else:
-                        revert_pmt_ids.append(pmt.PaymentId)
-
-                # Delete accounting Vouchers for all shift payments & expense payments
-                pmt_vchs = Voucher.objects.filter(
-                    Q(ReferenceTable__in=['Payment', 'Receipt'], ReferenceId__in=list(all_pmt_ids)) |
-                    Q(VoucherNo__in=[f"REC-VCH-{pid}" for pid in all_pmt_ids] + [f"EXP-PAY-{pid}" for pid in exp_pmt_ids])
-                )
-                for pv in pmt_vchs:
-                    pv.lines.all().delete()
-                pmt_vchs.delete()
-
-                # Delete settlement-only payments (expense payments & post-settlement adjustment receipts)
-                if adj_pmt_ids:
-                    BillwiseAllocation.objects.filter(
-                        ReferenceTable__in=['Receipt', 'Payment'],
-                        ReferenceId__in=adj_pmt_ids
-                    ).delete()
-                    CustomerAdvance.objects.filter(Payment_id__in=adj_pmt_ids).delete()
-                    PaymentLine.objects.filter(Payment_id__in=adj_pmt_ids).delete()
-                    Payment.objects.filter(PaymentId__in=adj_pmt_ids).delete()
-
-                # Revert driver receipts back to PENDING (remove REC- PaymentNo, keep TREC- ReferenceNumber & lines)
-                if revert_pmt_ids:
-                    CustomerAdvance.objects.filter(Payment_id__in=revert_pmt_ids).delete()
-                    Payment.objects.filter(PaymentId__in=revert_pmt_ids).update(
-                        Status='PENDING',
-                        PaymentNo=None,
-                    )
-
-            # 5. Revert Delivery Note status back to PENDING_APPROVAL
-            dn.Status = 'PENDING_APPROVAL'
-            dn.save(update_fields=['Status'])
-
-            # 6. Re-sync all affected ledger balances
-            sync_ledger_balances(*affected_ledgers)
+            self.revert_approved_shift_dn(dn, company_id)
 
         return Response(
             {
@@ -11520,6 +11370,226 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             },
             status=status.HTTP_200_OK,
         )
+
+    @staticmethod
+    def revert_approved_shift_dn(dn, company_id):
+        dn_id = dn.DeliveryNoteId
+        rvd_id = dn.RouteVehicleDriver_id
+        dn_created_at = dn.CreatedAt
+        dn_delivery_date = dn.DeliveryDate
+
+        # 1. Remove only settlement unload/return stock movements & cross-depot transfers (keep morning DELIVERY_NOTE load)
+        StockMovement.objects.filter(
+            CompanyId=company_id,
+            ReferenceId=dn_id,
+            TransactionType__in=[
+                'VAN_UNLOAD_FULL',
+                'GODOWN_RETURN_FULL',
+                'VAN_UNLOAD_EMPTY',
+                'GODOWN_RETURN_EMPTY',
+            ]
+        ).delete()
+        StockMovement.objects.filter(
+            CompanyId=company_id,
+            TransactionNo=f"ERD-{dn_id}"
+        ).delete()
+
+        cross_rns = list(ReceiptNote.objects.filter(
+            CompanyId=company_id,
+            Remarks__icontains=f"Shift DN ID: {dn_id}"
+        ))
+        cross_rn_nos = [crn.ReceiptNoteNo for crn in cross_rns if crn.ReceiptNoteNo]
+        for crn in cross_rns:
+            StockMovement.objects.filter(
+                CompanyId=company_id,
+                ReferenceId=crn.ReceiptNoteId,
+                TransactionType__in=['RECEIPT_NOTE', 'RECEIPT_NOTE_RETURN', 'GODOWN_RETURN_FULL', 'GODOWN_RETURN_EMPTY', 'VAN_UNLOAD_FULL', 'VAN_UNLOAD_EMPTY', 'TRANSFER_IN']
+            ).delete()
+            crn.lines.all().delete()
+            crn.delete()
+
+        tdn_q = Q(Remarks__icontains=f"Shift DN ID: {dn_id}")
+        for rno in cross_rn_nos:
+            tdn_q |= Q(Remarks__icontains=f"Pending Receipt Note: {rno}")
+        cross_tdns = DeliveryNote.objects.filter(
+            CompanyId=company_id,
+            DeliveryNoteNo__startswith='TDN-',
+        ).filter(tdn_q)
+        for ctdn in cross_tdns:
+            StockMovement.objects.filter(
+                CompanyId=company_id,
+                ReferenceId=ctdn.DeliveryNoteId,
+                TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'TRANSFER_OUT']
+            ).delete()
+            ctdn.lines.all().delete()
+        cross_tdns.delete()
+
+        # 2. Match all Sales belonging to this shift (matching settle() scoping, excluding Office/Godown sales)
+        prev_dn = DeliveryNote.objects.filter(
+            CompanyId=company_id,
+            RouteVehicleDriver_id=rvd_id,
+            DeliveryNoteId__lt=dn_id
+        ).exclude(
+            Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')
+        ).order_by('-DeliveryNoteId').first()
+
+        next_dn = DeliveryNote.objects.filter(
+            CompanyId=company_id,
+            RouteVehicleDriver_id=rvd_id,
+            DeliveryNoteId__gt=dn_id
+        ).exclude(
+            Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')
+        ).order_by('DeliveryNoteId').first()
+
+        sales_qs = Sales.objects.filter(
+            CompanyId=company_id,
+            RouteVehicleDriver_id=rvd_id,
+        ).exclude(
+            Q(InvoiceNo__startswith='INVM-') | Q(InvoiceNo__startswith='INVT-') | Q(InvoiceNo__startswith='INV-OFF-')
+        )
+
+        sales_qs = sales_qs.filter(
+            Q(RouteTripId=dn_id) |
+            (Q(RouteTripId__isnull=True) & (
+                Q(CreatedAt__gte=dn_created_at) if dn_created_at else Q(SalesDate=dn_delivery_date)
+            ))
+        )
+        if prev_dn and prev_dn.CreatedAt:
+            sales_qs = sales_qs.filter(
+                Q(RouteTripId=dn_id) |
+                (Q(RouteTripId__isnull=True) & Q(CreatedAt__gt=prev_dn.CreatedAt))
+            )
+        if next_dn and next_dn.CreatedAt:
+            sales_qs = sales_qs.filter(
+                Q(RouteTripId=dn_id) |
+                (Q(RouteTripId__isnull=True) & Q(CreatedAt__lt=next_dn.CreatedAt))
+            )
+
+        sales_list = list(sales_qs)
+        sale_ids = [s.SalesId for s in sales_list]
+        sale_refs = set()
+        affected_ledgers = {24, 56, 20, 22, 23, 35}
+        for s in sales_list:
+            if s.CustomerLedger_id:
+                affected_ledgers.add(s.CustomerLedger_id)
+            if s.InvoiceNo:
+                sale_refs.add(str(s.InvoiceNo).strip())
+            if s.SalesNo:
+                sale_refs.add(str(s.SalesNo).strip())
+
+        # 3. Remove Sale Vouchers & SHIFT-VCH and revert Sales back to PENDING (keep Sales & StockMovements)
+        if sale_ids:
+            vouchers = Voucher.objects.filter(CompanyId=company_id, ReferenceTable='Sales', ReferenceId__in=sale_ids)
+            for v in vouchers:
+                v.lines.all().delete()
+            vouchers.delete()
+            Sales.objects.filter(SalesId__in=sale_ids).update(
+                IsApproved=False,
+                Status='PENDING',
+                ApprovedBy=None,
+                ApprovedAt=None,
+            )
+
+        shift_vchs = Voucher.objects.filter(CompanyId=company_id, VoucherNo=f"SHIFT-VCH-{dn_id}")
+        for sv in shift_vchs:
+            sv.lines.all().delete()
+        shift_vchs.delete()
+
+        # 4. Collect shift Payments (receipts) and RouteExpense settlement payments
+        pmt_ids_for_shift = set(
+            Payment.objects.filter(DeliveryNoteId=dn_id).values_list('PaymentId', flat=True)
+        )
+        if rvd_id:
+            rvd_pmts = Payment.objects.filter(Narration__icontains=f"[RVD:{rvd_id}]")
+            if dn_created_at:
+                rvd_pmts = rvd_pmts.filter(CreatedAt__gte=dn_created_at)
+            if next_dn and next_dn.CreatedAt:
+                rvd_pmts = rvd_pmts.filter(CreatedAt__lt=next_dn.CreatedAt)
+            pmt_ids_for_shift.update(rvd_pmts.values_list('PaymentId', flat=True))
+
+        if sale_refs:
+            alloc_pmt_ids = BillwiseAllocation.objects.filter(
+                ReferenceTable__in=['Receipt', 'Payment'],
+                BillReference__in=list(sale_refs)
+            ).values_list('ReferenceId', flat=True)
+            pmt_ids_for_shift.update(pid for pid in alloc_pmt_ids if pid)
+
+        for sid in sale_ids:
+            auto_pmts = Payment.objects.filter(
+                Narration__icontains=f"Auto-receipt for Sale #{sid}"
+            ).values_list('PaymentId', flat=True)
+            pmt_ids_for_shift.update(auto_pmts)
+
+        # Unlink RouteExpenses and collect their settlement EXP-PAY payments for deletion (keep RouteExpense rows)
+        exp_pmt_ids = set()
+        exp_qs = RouteExpense.objects.filter(
+            CompanyId=company_id,
+            RouteVehicleDriver_id=rvd_id,
+        )
+        if dn_created_at:
+            exp_qs = exp_qs.filter(Q(CreatedAt__gte=dn_created_at) | Q(ExpenseDate=dn_delivery_date))
+        else:
+            exp_qs = exp_qs.filter(ExpenseDate=dn_delivery_date)
+        if next_dn and next_dn.CreatedAt:
+            exp_qs = exp_qs.filter(CreatedAt__lt=next_dn.CreatedAt)
+
+        for exp in exp_qs:
+            if exp.Payment_id:
+                exp_pmt_ids.add(exp.Payment_id)
+                exp.Payment = None
+                exp.save(update_fields=['Payment'])
+
+        all_pmt_ids = pmt_ids_for_shift | exp_pmt_ids
+        if all_pmt_ids:
+            pmts_list = list(
+                Payment.objects.filter(PaymentId__in=list(all_pmt_ids)).prefetch_related('lines__Ledger')
+            )
+            adj_pmt_ids = []
+            revert_pmt_ids = []
+            for pmt in pmts_list:
+                if pmt.PartyLedger_id:
+                    affected_ledgers.add(pmt.PartyLedger_id)
+                for pl in pmt.lines.all():
+                    if pl.Ledger_id:
+                        affected_ledgers.add(pl.Ledger_id)
+                if pmt.PaymentId in exp_pmt_ids or '[SHIFT_ADJ]' in (pmt.Narration or ''):
+                    adj_pmt_ids.append(pmt.PaymentId)
+                else:
+                    revert_pmt_ids.append(pmt.PaymentId)
+
+            # Delete accounting Vouchers for all shift payments & expense payments
+            pmt_vchs = Voucher.objects.filter(
+                Q(ReferenceTable__in=['Payment', 'Receipt'], ReferenceId__in=list(all_pmt_ids)) |
+                Q(VoucherNo__in=[f"REC-VCH-{pid}" for pid in all_pmt_ids] + [f"EXP-PAY-{pid}" for pid in exp_pmt_ids])
+            )
+            for pv in pmt_vchs:
+                pv.lines.all().delete()
+            pmt_vchs.delete()
+
+            # Delete settlement-only payments (expense payments & post-settlement adjustment receipts)
+            if adj_pmt_ids:
+                BillwiseAllocation.objects.filter(
+                    ReferenceTable__in=['Receipt', 'Payment'],
+                    ReferenceId__in=adj_pmt_ids
+                ).delete()
+                CustomerAdvance.objects.filter(Payment_id__in=adj_pmt_ids).delete()
+                PaymentLine.objects.filter(Payment_id__in=adj_pmt_ids).delete()
+                Payment.objects.filter(PaymentId__in=adj_pmt_ids).delete()
+
+            # Revert driver receipts back to PENDING (remove REC- PaymentNo, keep TREC- ReferenceNumber & lines)
+            if revert_pmt_ids:
+                CustomerAdvance.objects.filter(Payment_id__in=revert_pmt_ids).delete()
+                Payment.objects.filter(PaymentId__in=revert_pmt_ids).update(
+                    Status='PENDING',
+                    PaymentNo=None,
+                )
+
+        # 5. Revert Delivery Note status back to PENDING_APPROVAL
+        dn.Status = 'PENDING_APPROVAL'
+        dn.save(update_fields=['Status'])
+
+        # 6. Re-sync all affected ledger balances
+        sync_ledger_balances(*affected_ledgers)
 
     @action(detail=True, methods=['post'], url_path='settle')
     def settle(self, request, pk=None):

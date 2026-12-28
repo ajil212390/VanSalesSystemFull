@@ -483,18 +483,23 @@ export const ReceiptNotesPage: React.FC = () => {
   // Mutation: Delete Receipt Note
   const deleteReceiptNoteMutation = useMutation({
     mutationFn: async (id: number | string) => {
-      await apiClient.delete(`/receipt-notes/${id}/`);
+      const res = await apiClient.delete(`/receipt-notes/${id}/`);
+      return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['receipt-notes'] });
       queryClient.invalidateQueries({ queryKey: ['delivery-notes'] });
+      queryClient.invalidateQueries({ queryKey: ['end-route-drivers'] });
       queryClient.invalidateQueries({ queryKey: ['stock-analysis'] });
       queryClient.invalidateQueries({ queryKey: ['godown-stock'] });
       queryClient.invalidateQueries({ queryKey: ['van-management'] });
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['payments'] });
+      queryClient.invalidateQueries({ queryKey: ['ledgers'] });
       setDeleteNote(null);
       notifications.show({
         title: 'Receipt Note Deleted',
-        message: 'Receipt note and stock movements removed.',
+        message: data?.message || 'Receipt note and stock movements removed.',
         color: 'burgundy' });
     },
     onError: (err: any) => {
