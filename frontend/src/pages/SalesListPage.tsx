@@ -922,11 +922,10 @@ export const SalesListPage: React.FC = () => {
             <Button
               variant="outline"
               color="burgundy"
-              leftSection={<IconPackage size={17} />}
               style={{ borderColor: '#800020', color: '#800020', fontWeight: 600 }}
               onClick={() => navigate('/sales/new-connection')}
             >
-              + Add New Connection
+              + New Connection
             </Button>
             <Button
               leftSection={<IconPlus size={18} />}
