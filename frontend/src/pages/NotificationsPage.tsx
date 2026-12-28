@@ -46,7 +46,7 @@ type ReadFilter = 'UNREAD' | 'ALL' | 'READ';
 export const NotificationsPage: React.FC = () => {
   const navigate = useNavigate();
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
-  const [readFilter, setReadFilter] = useState<ReadFilter>('UNREAD');
+  const [readFilter, setReadFilter] = useState<ReadFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [readMap, setReadMap] = useState<Record<string, number>>(() => getReadNotificationMap());
 
@@ -396,9 +396,9 @@ export const NotificationsPage: React.FC = () => {
               radius="xl"
               size="xs"
               data={[
+                { label: 'All', value: 'ALL' },
                 { label: `Unread (${counts.totalUnread})`, value: 'UNREAD' },
                 { label: `Read (${counts.totalRead})`, value: 'READ' },
-                { label: 'All', value: 'ALL' },
               ]}
             />
           </Group>
