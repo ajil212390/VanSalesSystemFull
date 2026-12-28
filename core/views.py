@@ -11466,6 +11466,8 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             CompanyId=company_id,
             RouteVehicleDriver_id=rvd_id,
         ).exclude(
+            Status='CANCELLED'
+        ).exclude(
             Q(InvoiceNo__startswith='INVM-') | Q(InvoiceNo__startswith='INVT-') | Q(InvoiceNo__startswith='INV-OFF-')
         )
 
@@ -11504,7 +11506,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             for v in vouchers:
                 v.lines.all().delete()
             vouchers.delete()
-            Sales.objects.filter(SalesId__in=sale_ids).update(
+            Sales.objects.filter(SalesId__in=sale_ids).exclude(Status='CANCELLED').update(
                 IsApproved=False,
                 Status='PENDING',
                 ApprovedBy=None,
@@ -11518,10 +11520,14 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
 
         # 4. Collect shift Payments (receipts) and RouteExpense settlement payments
         pmt_ids_for_shift = set(
-            Payment.objects.filter(DeliveryNoteId=dn_id).values_list('PaymentId', flat=True)
+            Payment.objects.filter(DeliveryNoteId=dn_id).exclude(
+                Status__in=['CANCELLED', 'REJECTED']
+            ).values_list('PaymentId', flat=True)
         )
         if rvd_id:
-            rvd_pmts = Payment.objects.filter(Narration__icontains=f"[RVD:{rvd_id}]")
+            rvd_pmts = Payment.objects.filter(
+                Narration__icontains=f"[RVD:{rvd_id}]"
+            ).exclude(Status__in=['CANCELLED', 'REJECTED'])
             if dn_created_at:
                 rvd_pmts = rvd_pmts.filter(CreatedAt__gte=dn_created_at)
             if next_dn and next_dn.CreatedAt:
@@ -11600,7 +11606,9 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             # Revert driver receipts back to PENDING (remove REC- PaymentNo, keep TREC- ReferenceNumber & lines)
             if revert_pmt_ids:
                 CustomerAdvance.objects.filter(Payment_id__in=revert_pmt_ids).delete()
-                Payment.objects.filter(PaymentId__in=revert_pmt_ids).update(
+                Payment.objects.filter(PaymentId__in=revert_pmt_ids).exclude(
+                    Status__in=['CANCELLED', 'REJECTED']
+                ).update(
                     Status='PENDING',
                     PaymentNo=None,
                 )

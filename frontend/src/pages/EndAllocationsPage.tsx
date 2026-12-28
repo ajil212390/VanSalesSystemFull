@@ -582,6 +582,7 @@ export const EndAllocationsPage: React.FC = () => {
     setSelectedItem(item);
     setIsDetailOpen(true);
     setIsEditMode(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 
     const defaultGid = String(item.source_godown_id || 1);
     setSelectedTargetGodown(defaultGid);
