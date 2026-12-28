@@ -8033,8 +8033,8 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                                 BillType='SALES', BillReference=bill_ref, BillDate=date.today(),
                                 AllocationType='Against Reference', AllocatedAmount=sale.PaidAmount, CompanyId=company_id
                             )
-                except Exception:
-                    pass
+                except Exception as pmt_err:
+                    logger.exception(f"create_sale payment creation failed for sale {sale.SalesId}: {pmt_err}")
 
         now_time = datetime.now().strftime("%I:%M %p")
         return Response({
@@ -8042,7 +8042,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             'ticket_id': ticket_id,
             'sales_id': sale.SalesId,
             'time': now_time,
-            'amount': float(amount_collected),
+            'amount': float(total_collected),
             'customer_name': customer_name,
             'message': 'Delivery successfully logged and synchronized'
         }, status=status.HTTP_201_CREATED)
@@ -8867,42 +8867,42 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         sale.SubTotal = tot_taxable if tot_taxable > Decimal('0.00') else (tot_gross - tot_tax)
                         sale.TaxAmount = tot_tax
 
-                # Re-sync StockMovement for this ticket
-                StockMovement.objects.filter(CompanyId=company_id, TransactionNo=sale.SalesNo).delete()
-                customer_name = sale.CustomerLedger.LedgerName if sale.CustomerLedger else 'Customer'
-                for line in sale.lines.all():
-                    if line.Quantity > 0:
-                        StockMovement.objects.create(
-                            CompanyId=company_id,
-                            Product=line.Product,
-                            Unit=line.Unit or line.Product.Unit,
-                            RouteVehicleDriverId=sale.RouteVehicleDriver_id,
-                            TransactionType='VAN_SALE',
-                            ReferenceId=int(sale.CustomerLedger_id or 0),
-                            TransactionNo=sale.SalesNo,
-                            TransactionDate=sale.SalesDate,
-                            InQty=Decimal('0.00'),
-                            OutQty=line.Quantity,
-                            OutCostRate=line.SalesPrice,
-                            OutCostAmount=line.Total,
-                            Narration=f"Sold to {customer_name} | {sale.PaymentMethod} | Amount: {sale.GrandTotal}"
-                        )
-                    if line.EmptyQuantity > 0:
-                        StockMovement.objects.create(
-                            CompanyId=company_id,
-                            Product=line.Product,
-                            Unit=line.Unit or line.Product.Unit,
-                            RouteVehicleDriverId=sale.RouteVehicleDriver_id,
-                            TransactionType='VAN_EMPTY_RETURN',
-                            ReferenceId=int(sale.CustomerLedger_id or 0),
-                            TransactionNo=sale.SalesNo,
-                            TransactionDate=sale.SalesDate,
-                            InQty=line.EmptyQuantity,
-                            OutQty=Decimal('0.00'),
-                            InCostRate=Decimal('0.00'),
-                            InCostAmount=Decimal('0.00'),
-                            Narration=f"Empty Return from {customer_name}"
-                        )
+            # Re-sync StockMovement for this ticket (both when items are updated and when recalculating)
+            StockMovement.objects.filter(CompanyId=company_id, TransactionNo=sale.SalesNo).delete()
+            customer_name = sale.CustomerLedger.LedgerName if sale.CustomerLedger else 'Customer'
+            for line in sale.lines.all():
+                if line.Quantity > 0:
+                    StockMovement.objects.create(
+                        CompanyId=company_id,
+                        Product=line.Product,
+                        Unit=line.Unit or line.Product.Unit,
+                        RouteVehicleDriverId=sale.RouteVehicleDriver_id,
+                        TransactionType='VAN_SALE',
+                        ReferenceId=int(sale.CustomerLedger_id or 0),
+                        TransactionNo=sale.SalesNo,
+                        TransactionDate=sale.SalesDate,
+                        InQty=Decimal('0.00'),
+                        OutQty=line.Quantity,
+                        OutCostRate=line.SalesPrice,
+                        OutCostAmount=line.Total,
+                        Narration=f"Sold to {customer_name} | {sale.PaymentMethod} | Amount: {sale.GrandTotal}"
+                    )
+                if line.EmptyQuantity > 0:
+                    StockMovement.objects.create(
+                        CompanyId=company_id,
+                        Product=line.Product,
+                        Unit=line.Unit or line.Product.Unit,
+                        RouteVehicleDriverId=sale.RouteVehicleDriver_id,
+                        TransactionType='VAN_EMPTY_RETURN',
+                        ReferenceId=int(sale.CustomerLedger_id or 0),
+                        TransactionNo=sale.SalesNo,
+                        TransactionDate=sale.SalesDate,
+                        InQty=line.EmptyQuantity,
+                        OutQty=Decimal('0.00'),
+                        InCostRate=Decimal('0.00'),
+                        InCostAmount=Decimal('0.00'),
+                        Narration=f"Empty Return from {customer_name}"
+                    )
 
             # 2. Correctly set PaidAmount without overwriting GrandTotal
             if is_credit or (collected_amount == Decimal('0.00') and not is_split):
@@ -13693,8 +13693,8 @@ class SalesViewSet(viewsets.ModelViewSet):
 
                             if getattr(p, 'DeliveryNoteId', None):
                                 try:
-                                    from core.models import DeliveryNoteMaster
-                                    dn = DeliveryNoteMaster.objects.filter(DeliveryNoteId=p.DeliveryNoteId).first()
+                                    from core.models import DeliveryNote
+                                    dn = DeliveryNote.objects.filter(DeliveryNoteId=p.DeliveryNoteId).first()
                                     if dn and dn.RouteVehicleDriver:
                                         self.RouteVehicleDriver = dn.RouteVehicleDriver
                                         self.VehicleName = dn.RouteVehicleDriver.Vehicle.VehicleNumber if dn.RouteVehicleDriver.Vehicle else 'Van Delivery'
