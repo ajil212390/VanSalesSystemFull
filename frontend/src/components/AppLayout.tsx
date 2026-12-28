@@ -146,6 +146,16 @@ export const AppLayout: React.FC = () => {
   // Customer Delivery Frequency, Credit Days & Vehicle Expiry Alerts (server-side query)
   const [readNotifMap, setReadNotifMap] = useState<Record<string, number>>(() => getReadNotificationMap());
 
+  useEffect(() => {
+    const syncReadMap = () => setReadNotifMap(getReadNotificationMap());
+    window.addEventListener('fg-notif-read-changed', syncReadMap);
+    window.addEventListener('storage', syncReadMap);
+    return () => {
+      window.removeEventListener('fg-notif-read-changed', syncReadMap);
+      window.removeEventListener('storage', syncReadMap);
+    };
+  }, []);
+
   const { data: alertsData } = useQuery<{ customer_alerts: CustomerAlert[]; vehicle_alerts: CustomerAlert[] }>({
     queryKey: ['notification-alerts'],
     queryFn: async () => {
@@ -168,6 +178,7 @@ export const AppLayout: React.FC = () => {
 
   const customerAlertsCount = customerAlerts.length;
   const vehicleAlertsCount = vehicleExpiryAlerts.length;
+  const bellBadgeCount = pendingEndRoutes.length;
   const totalAlertsCount = pendingEndRoutes.length + pendingReceiptNotesCount + customerAlertsCount + vehicleAlertsCount;
 
   const handleMarkOneRead = (e: React.MouseEvent, id: string) => {
@@ -606,8 +617,8 @@ export const AppLayout: React.FC = () => {
                       offset={4}
                       position="top-end"
                       color="burgundy"
-                      label={totalAlertsCount > 0 ? String(totalAlertsCount) : undefined}
-                      disabled={totalAlertsCount === 0}
+                      label={bellBadgeCount > 0 ? String(bellBadgeCount) : undefined}
+                      disabled={bellBadgeCount === 0}
                       withBorder
                       styles={{
                         indicator: {

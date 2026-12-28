@@ -14253,6 +14253,18 @@ class NotificationAlertsView(APIView):
             cust_name = l.LedgerName or 'Customer'
             phone = l.PhoneNumber or l.MobileNumber or ''
 
+            # Compute customer receivable once so both Refill/Defaulter and Credit alerts carry pending ₹ balance
+            op_bal = float(l.OpeningBalance or 0)
+            op_type = (l.OpeningBalanceType or 'DR').upper()
+            op_debit = op_bal if op_type == 'DR' else -op_bal
+            total_billed = float(sa['total_billed'] or 0)
+            raw_sales_paid = max(0.0, float(sa['total_paid'] or 0) - adv_adj_by_cust.get(cid, 0.0))
+            direct_receipts = receipts_by_cust.get(cid, 0.0)
+            net_counter_paid = max(0.0, raw_sales_paid - alloc_by_cust.get(cid, 0.0))
+            total_received = max(direct_receipts + net_counter_paid, float(l.CreditBalance or 0))
+            receivable = op_debit + total_billed - total_received
+            pending_amt = round(receivable, 2) if receivable > 0.01 else 0.0
+
             # Delivery Frequency alert
             freq_days = int(l.DeliveryFrequencyDays or 15)
             if freq_days > 0:
@@ -14271,6 +14283,7 @@ class NotificationAlertsView(APIView):
                         'message': f'{cust_name} refill cycle ({freq_days}d) is due tomorrow ({_fmt(next_due)}).',
                         'dueDate': next_due_iso,
                         'daysOffset': 1,
+                        'amount': pending_amt,
                     })
                 elif days_until == 0:
                     customer_alerts.append({
@@ -14284,6 +14297,7 @@ class NotificationAlertsView(APIView):
                         'message': f'{cust_name} refill is due today ({_fmt(next_due)}). Last delivery: {_fmt(last_sale_date)}.',
                         'dueDate': next_due_iso,
                         'daysOffset': 0,
+                        'amount': pending_amt,
                     })
                 elif days_until < 0:
                     od = abs(days_until)
@@ -14298,19 +14312,11 @@ class NotificationAlertsView(APIView):
                         'message': f'{cust_name} missed refill date ({_fmt(next_due)}) by {od} day(s).',
                         'dueDate': next_due_iso,
                         'daysOffset': days_until,
+                        'amount': pending_amt,
                     })
 
             # Credit / Bill Overdue alert (matches ReceivablesReportPage: includes CreditPeriodDays == 0 with receivable > 0.01)
             credit_days = int(l.CreditPeriodDays or 0)
-            op_bal = float(l.OpeningBalance or 0)
-            op_type = (l.OpeningBalanceType or 'DR').upper()
-            op_debit = op_bal if op_type == 'DR' else -op_bal
-            total_billed = float(sa['total_billed'] or 0)
-            raw_sales_paid = max(0.0, float(sa['total_paid'] or 0) - adv_adj_by_cust.get(cid, 0.0))
-            direct_receipts = receipts_by_cust.get(cid, 0.0)
-            net_counter_paid = max(0.0, raw_sales_paid - alloc_by_cust.get(cid, 0.0))
-            total_received = max(direct_receipts + net_counter_paid, float(l.CreditBalance or 0))
-            receivable = op_debit + total_billed - total_received
             if receivable > 0.01:
                 due_date = last_sale_date + _timedelta(days=credit_days)
                 days_until = (due_date - today).days
@@ -14434,8 +14440,8 @@ class NotificationAlertsView(APIView):
                         'daysOffset': days_until,
                     })
 
-        customer_alerts.sort(key=lambda a: a['daysOffset'])
-        vehicle_alerts.sort(key=lambda a: a['daysOffset'])
+        customer_alerts.sort(key=lambda a: (a.get('dueDate') or '', a.get('customerName') or ''), reverse=True)
+        vehicle_alerts.sort(key=lambda a: (a.get('dueDate') or '', a.get('customerName') or ''), reverse=True)
 
         return Response({
             'customer_alerts': customer_alerts,

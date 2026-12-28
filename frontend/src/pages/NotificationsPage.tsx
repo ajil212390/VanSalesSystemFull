@@ -65,7 +65,11 @@ export const NotificationsPage: React.FC = () => {
   const allAlerts = useMemo(() => {
     const cust = data?.customer_alerts || [];
     const veh = data?.vehicle_alerts || [];
-    return [...cust, ...veh].sort((a, b) => a.daysOffset - b.daysOffset);
+    return [...cust, ...veh].sort((a, b) => {
+      const dateCmp = (b.dueDate || '').localeCompare(a.dueDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (a.customerName || '').localeCompare(b.customerName || '');
+    });
   }, [data]);
 
   const counts = useMemo(() => {
@@ -112,7 +116,7 @@ export const NotificationsPage: React.FC = () => {
     setReadMap(markAllNotificationsRead(unreadIds));
   };
 
-  const showAmountCol = categoryFilter === 'ALL' || categoryFilter === 'CREDIT';
+  const showAmountCol = categoryFilter !== 'VEHICLE';
 
   const handlePrintFiltered = () => {
     const categoryLabel =

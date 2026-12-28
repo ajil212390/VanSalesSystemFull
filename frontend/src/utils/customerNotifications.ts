@@ -62,6 +62,7 @@ export function markNotificationRead(id: string): Record<string, number> {
   const map = readStorageMap(READ_STORAGE_KEY);
   map[id] = Date.now();
   writeStorageMap(READ_STORAGE_KEY, map);
+  window.dispatchEvent(new Event('fg-notif-read-changed'));
   return map;
 }
 
@@ -72,6 +73,7 @@ export function markAllNotificationsRead(ids: string[]): Record<string, number> 
     map[id] = now;
   });
   writeStorageMap(READ_STORAGE_KEY, map);
+  window.dispatchEvent(new Event('fg-notif-read-changed'));
   return map;
 }
 
