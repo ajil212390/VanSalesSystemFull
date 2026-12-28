@@ -121,6 +121,7 @@ interface EndRouteDriverItem {
   route_name: string;
   source_godown_id?: number;
   source_godown_name?: string;
+  settled_cross_receipt_note?: string | null;
   Ledger: number;
   ledger_name: string;
   CompanyId: number;
@@ -1884,6 +1885,28 @@ export const EndAllocationsPage: React.FC = () => {
                   >
                     Revert to Van
                   </Button>
+                ) : selectedItem.settled_cross_receipt_note ? (
+                  <Tooltip
+                    label={`Delete Receipt Note ${selectedItem.settled_cross_receipt_note} first before reverting this end allocation.`}
+                    withArrow
+                    position="top"
+                    multiline
+                    w={260}
+                  >
+                    <span style={{ display: 'inline-flex', cursor: 'not-allowed' }}>
+                      <Button
+                        variant="subtle"
+                        color="gray"
+                        radius="sm"
+                        size="sm"
+                        leftSection={<IconTrash size={15} />}
+                        disabled
+                        style={{ opacity: 0.5, pointerEvents: 'none' }}
+                      >
+                        Delete Record
+                      </Button>
+                    </span>
+                  </Tooltip>
                 ) : (
                   <Button
                     variant="subtle"
@@ -2291,6 +2314,27 @@ export const EndAllocationsPage: React.FC = () => {
                         >
                           <IconArrowBackUp size={17} />
                         </ActionIcon>
+                      </Tooltip>
+                    ) : item.settled_cross_receipt_note ? (
+                      <Tooltip
+                        label={`Delete Receipt Note ${item.settled_cross_receipt_note} first before reverting this end allocation.`}
+                        withArrow
+                        position="top"
+                        multiline
+                        w={240}
+                      >
+                        <span style={{ display: 'inline-flex', cursor: 'not-allowed' }}>
+                          <ActionIcon
+                            variant="subtle"
+                            color="gray"
+                            size="md"
+                            radius="md"
+                            disabled
+                            style={{ opacity: 0.45, pointerEvents: 'none' }}
+                          >
+                            <IconTrash size={16} />
+                          </ActionIcon>
+                        </span>
                       </Tooltip>
                     ) : (
                       <Tooltip label="Delete Approved Record" withArrow position="top">

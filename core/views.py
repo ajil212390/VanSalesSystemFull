@@ -11050,8 +11050,15 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                     'edit_history': [],
                 })
 
+            settled_cross_rn = ReceiptNote.objects.filter(
+                CompanyId=company_id,
+                Remarks__icontains=f"Shift DN ID: {dn.DeliveryNoteId}",
+                Status__in=['COMPLETED', 'SETTLED'],
+            ).first()
+
             items.append({
                 'EndRouteDriverId': dn.DeliveryNoteId,
+                'settled_cross_receipt_note': settled_cross_rn.ReceiptNoteNo if settled_cross_rn else None,
                 'ShiftDate': str(s_date),
                 'RouteVehicleDriver': dn.RouteVehicleDriver_id,
                 'route_id': alloc.Route_id if alloc else None,
