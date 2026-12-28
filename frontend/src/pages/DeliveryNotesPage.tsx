@@ -937,7 +937,7 @@ export const DeliveryNotesPage: React.FC = () => {
                       </Table.Td>
                       <Table.Td>
                         {dn.is_godown_transfer ? (
-                          <Badge size="xs" variant="light" color="indigo" radius="sm">
+                          <Badge size="xs" variant="light" color="burgundy" radius="sm">
                             Godown Transfer
                           </Badge>
                         ) : (
