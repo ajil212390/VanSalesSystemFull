@@ -63,8 +63,7 @@ import { useAuthStore } from '../store/authStore';
 import { apiClient } from '../api/client';
 import { ErrorBoundary } from './ErrorBoundary';
 import {
-  computeCustomerAlerts,
-  computeVehicleExpiryAlerts,
+  type CustomerAlert,
   getReadNotificationMap,
   markNotificationRead,
   markAllNotificationsRead,
@@ -143,40 +142,14 @@ export const AppLayout: React.FC = () => {
 
   const pendingReceiptNotesCount = pendingReceiptNotes.length;
 
-  // Customer Delivery Frequency & Credit Days Alerts (24h TTL + Mark as Read)
+  // Customer Delivery Frequency, Credit Days & Vehicle Expiry Alerts (server-side query)
   const [readNotifMap, setReadNotifMap] = useState<Record<string, number>>(() => getReadNotificationMap());
-  const [notifTick, setNotifTick] = useState(0);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNotifTick((t) => t + 1), 60000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const { data: notifLedgers = [] } = useQuery<any[]>({
-    queryKey: ['ledgers'],
+  const { data: alertsData } = useQuery<{ customer_alerts: CustomerAlert[]; vehicle_alerts: CustomerAlert[] }>({
+    queryKey: ['notification-alerts'],
     queryFn: async () => {
-      const res = await apiClient.get('/ledgers/');
-      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
-    },
-    enabled: isAdmin || isManager,
-    refetchInterval: 60000,
-  });
-
-  const { data: notifSales = [] } = useQuery<any[]>({
-    queryKey: ['sales'],
-    queryFn: async () => {
-      const res = await apiClient.get('/sales/');
-      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
-    },
-    enabled: isAdmin || isManager,
-    refetchInterval: 60000,
-  });
-
-  const { data: notifPayments = [] } = useQuery<any[]>({
-    queryKey: ['payments'],
-    queryFn: async () => {
-      const res = await apiClient.get('/payments/');
-      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
+      const res = await apiClient.get('/notifications/alerts/');
+      return res.data || { customer_alerts: [], vehicle_alerts: [] };
     },
     enabled: isAdmin || isManager,
     refetchInterval: 60000,
@@ -184,25 +157,13 @@ export const AppLayout: React.FC = () => {
 
   const customerAlerts = useMemo(() => {
     if (!isAdmin && !isManager) return [];
-    return computeCustomerAlerts(notifLedgers, notifSales, notifPayments, readNotifMap);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, isManager, notifLedgers, notifSales, notifPayments, readNotifMap, notifTick]);
-
-  const { data: notifVehicles = [] } = useQuery<any[]>({
-    queryKey: ['vehicles'],
-    queryFn: async () => {
-      const res = await apiClient.get('/vehicles/');
-      return Array.isArray(res.data) ? res.data : (res.data?.results || []);
-    },
-    enabled: isAdmin || isManager,
-    refetchInterval: 60000,
-  });
+    return (alertsData?.customer_alerts || []).filter((a) => !readNotifMap[a.id]);
+  }, [isAdmin, isManager, alertsData, readNotifMap]);
 
   const vehicleExpiryAlerts = useMemo(() => {
     if (!isAdmin && !isManager) return [];
-    return computeVehicleExpiryAlerts(notifVehicles, readNotifMap);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, isManager, notifVehicles, readNotifMap, notifTick]);
+    return (alertsData?.vehicle_alerts || []).filter((a) => !readNotifMap[a.id]);
+  }, [isAdmin, isManager, alertsData, readNotifMap]);
 
   const customerAlertsCount = customerAlerts.length;
   const vehicleAlertsCount = vehicleExpiryAlerts.length;
@@ -984,7 +945,7 @@ export const AppLayout: React.FC = () => {
 
                                 <Group justify="space-between" align="center" mt={2}>
                                   <Text size="10px" c="#64748b" fw={600}>
-                                    {alert.phone ? `📞 ${alert.phone}` : 'Auto-clears in 24h'}
+                                    {alert.phone ? `📞 ${alert.phone}` : 'Click to open Receivables'}
                                   </Text>
                                   <Text
                                     size="10.5px"
@@ -1094,7 +1055,7 @@ export const AppLayout: React.FC = () => {
 
                                 <Group justify="space-between" align="center" mt={2}>
                                   <Text size="10px" c="#64748b" fw={600}>
-                                    Auto-clears in 24h
+                                    Click to open Vehicles
                                   </Text>
                                   <Text
                                     size="10.5px"

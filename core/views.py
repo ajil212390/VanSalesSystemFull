@@ -4825,6 +4825,10 @@ def sync_sales_billwise_allocation(sale, voucher_line=None):
 
 
 def get_next_receipt_number():
+    from django.db import connection
+    if connection.vendor == 'postgresql' and connection.in_atomic_block:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(8472001)")
     last_payments = Payment.objects.filter(PaymentNo__startswith='REC-').values_list('PaymentNo', flat=True)
     max_num = 0
     for p_no in last_payments:
@@ -4835,6 +4839,10 @@ def get_next_receipt_number():
 
 
 def get_next_temp_receipt_number():
+    from django.db import connection
+    if connection.vendor == 'postgresql' and connection.in_atomic_block:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(8472002)")
     last_trecs = Payment.objects.filter(ReferenceNumber__startswith='TREC-').values_list('ReferenceNumber', flat=True)
     max_num = 0
     for t_no in last_trecs:
@@ -14153,6 +14161,287 @@ class PaymentGroupViewSet(viewsets.ModelViewSet):
             return super().destroy(request, *args, **kwargs)
         except IntegrityError as e:
             return Response({"detail": f"Cannot delete payment group: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class NotificationAlertsView(APIView):
+    """
+    Lightweight server-side query returning active Delivery Frequency, Credit Days,
+    and Vehicle Expiry (RC / Insurance / Fitness / Pollution) alerts for the bell icon.
+    Zero DB migration — client keeps Mark-as-read state in localStorage.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from datetime import date as _date, timedelta as _timedelta
+        from django.db.models import Max
+
+        company_id = getattr(request.user, 'CompanyId', 1) or 1
+        today = _date.today()
+        today_iso = today.isoformat()
+
+        def _fmt(d):
+            return d.strftime('%d/%m/%Y') if d else ''
+
+        customer_alerts = []
+        vehicle_alerts = []
+
+        # 1. Aggregate approved/completed sales per customer in SQL
+        sales_qs = Sales.objects.filter(CompanyId=company_id).exclude(Status='CANCELLED').filter(
+            Q(IsApproved=True) | Q(Status='COMPLETED')
+        )
+        sales_agg = {}
+        for row in sales_qs.values('CustomerLedger_id').annotate(
+            total_billed=Sum('GrandTotal'),
+            total_paid=Sum('PaidAmount'),
+            last_sale_date=Max('SalesDate'),
+        ):
+            cid = row['CustomerLedger_id']
+            if cid:
+                sales_agg[cid] = row
+
+        # Advance adjustments per customer
+        adv_adj_by_cust = {}
+        for row in AdvanceAdjustment.objects.filter(
+            Sales__CompanyId=company_id,
+            Sales__CustomerLedger_id__isnull=False,
+        ).exclude(Sales__Status='CANCELLED').values('Sales__CustomerLedger_id').annotate(tot=Sum('AdjustmentAmount')):
+            adv_adj_by_cust[row['Sales__CustomerLedger_id']] = float(row['tot'] or 0)
+
+        # Approved receipts per customer
+        receipts_by_cust = {}
+        for row in Payment.objects.filter(
+            PartyLedger__CompanyId=company_id,
+            Status='APPROVED',
+            PaymentNo__startswith='REC-',
+        ).values('PartyLedger_id').annotate(tot=Sum('Amount')):
+            if row['PartyLedger_id']:
+                receipts_by_cust[row['PartyLedger_id']] = float(row['tot'] or 0)
+
+        # Receipt allocations per customer (to avoid double counting with Sales.PaidAmount)
+        alloc_by_cust = {}
+        for row in BillwiseAllocation.objects.filter(
+            PaymentLine__Payment__PartyLedger__CompanyId=company_id,
+            PaymentLine__Payment__Status='APPROVED',
+            BillReference__isnull=False,
+        ).exclude(BillReference='').values('PaymentLine__Payment__PartyLedger_id').annotate(tot=Sum('AllocatedAmount')):
+            pid = row['PaymentLine__Payment__PartyLedger_id']
+            if pid:
+                alloc_by_cust[pid] = float(row['tot'] or 0)
+
+        ledgers = Ledger.objects.filter(CompanyId=company_id, IsActive=True).select_related('Group')
+        for l in ledgers:
+            g_name = (l.Group.GroupName or '').lower() if l.Group else ''
+            gid = l.Group_id or 0
+            l_name = (l.LedgerName or '').strip().lower()
+            if (
+                gid in (16, 17, 22)
+                or 'duties' in g_name
+                or 'tax' in g_name
+                or re.match(r'^(cgst|sgst|igst|gst|tax|round off)', l_name)
+            ):
+                continue
+            cid = l.LedgerId
+            is_debtor = gid == 21 or 'debtor' in g_name or 'customer' in g_name
+            sa = sales_agg.get(cid)
+            if not is_debtor and not sa:
+                continue
+            if not sa or not sa.get('last_sale_date'):
+                continue
+
+            last_sale_date = sa['last_sale_date']
+            last_sale_str = last_sale_date.isoformat()
+            cust_name = l.LedgerName or 'Customer'
+            phone = l.PhoneNumber or l.MobileNumber or ''
+
+            # Delivery Frequency alert
+            freq_days = int(l.DeliveryFrequencyDays or 15)
+            if freq_days > 0:
+                next_due = last_sale_date + _timedelta(days=freq_days)
+                days_until = (next_due - today).days
+                next_due_iso = next_due.isoformat()
+                if days_until == 1:
+                    customer_alerts.append({
+                        'id': f'delivery_tomorrow:{cid}:{today_iso}',
+                        'customerId': cid,
+                        'customerName': cust_name,
+                        'phone': phone,
+                        'type': 'delivery_tomorrow',
+                        'category': 'delivery',
+                        'title': 'Delivery Due Tomorrow',
+                        'message': f'{cust_name} refill cycle ({freq_days}d) is due tomorrow ({_fmt(next_due)}).',
+                        'dueDate': next_due_iso,
+                        'daysOffset': 1,
+                    })
+                elif days_until == 0:
+                    customer_alerts.append({
+                        'id': f'delivery_today:{cid}:{today_iso}',
+                        'customerId': cid,
+                        'customerName': cust_name,
+                        'phone': phone,
+                        'type': 'delivery_today',
+                        'category': 'delivery',
+                        'title': 'Delivery Due Today',
+                        'message': f'{cust_name} refill is due today ({_fmt(next_due)}). Last delivery: {_fmt(last_sale_date)}.',
+                        'dueDate': next_due_iso,
+                        'daysOffset': 0,
+                    })
+                elif days_until < 0:
+                    od = abs(days_until)
+                    customer_alerts.append({
+                        'id': f'delivery_overdue:{cid}:{today_iso}',
+                        'customerId': cid,
+                        'customerName': cust_name,
+                        'phone': phone,
+                        'type': 'delivery_overdue',
+                        'category': 'delivery',
+                        'title': f'Defaulter — {od}d Overdue',
+                        'message': f'{cust_name} missed refill date ({_fmt(next_due)}) by {od} day(s).',
+                        'dueDate': next_due_iso,
+                        'daysOffset': days_until,
+                    })
+
+            # Credit Days alert
+            credit_days = int(l.CreditPeriodDays or 0)
+            if credit_days > 0:
+                op_bal = float(l.OpeningBalance or 0)
+                op_type = (l.OpeningBalanceType or 'DR').upper()
+                op_debit = op_bal if op_type == 'DR' else -op_bal
+                total_billed = float(sa['total_billed'] or 0)
+                raw_sales_paid = max(0.0, float(sa['total_paid'] or 0) - adv_adj_by_cust.get(cid, 0.0))
+                direct_receipts = receipts_by_cust.get(cid, 0.0)
+                net_counter_paid = max(0.0, raw_sales_paid - alloc_by_cust.get(cid, 0.0))
+                total_received = max(direct_receipts + net_counter_paid, float(l.CreditBalance or 0))
+                receivable = op_debit + total_billed - total_received
+                if receivable > 0.01:
+                    due_date = last_sale_date + _timedelta(days=credit_days)
+                    days_until = (due_date - today).days
+                    due_iso = due_date.isoformat()
+                    amt_txt = f"₹{receivable:,.2f}"
+                    if days_until == 1:
+                        customer_alerts.append({
+                            'id': f'credit_tomorrow:{cid}:{today_iso}',
+                            'customerId': cid,
+                            'customerName': cust_name,
+                            'phone': phone,
+                            'type': 'credit_tomorrow',
+                            'category': 'credit',
+                            'title': 'Credit Days Ending Tomorrow',
+                            'message': f"{cust_name}'s {credit_days}-day credit ends tomorrow ({_fmt(due_date)}). Pending: {amt_txt}.",
+                            'dueDate': due_iso,
+                            'daysOffset': 1,
+                            'amount': round(receivable, 2),
+                        })
+                    elif days_until == 0:
+                        customer_alerts.append({
+                            'id': f'credit_today:{cid}:{today_iso}',
+                            'customerId': cid,
+                            'customerName': cust_name,
+                            'phone': phone,
+                            'type': 'credit_today',
+                            'category': 'credit',
+                            'title': 'Credit Days Ending Today',
+                            'message': f"{cust_name}'s {credit_days}-day credit ends today ({_fmt(due_date)}). Pending: {amt_txt}.",
+                            'dueDate': due_iso,
+                            'daysOffset': 0,
+                            'amount': round(receivable, 2),
+                        })
+                    elif days_until < 0:
+                        od = abs(days_until)
+                        customer_alerts.append({
+                            'id': f'credit_overdue:{cid}:{today_iso}',
+                            'customerId': cid,
+                            'customerName': cust_name,
+                            'phone': phone,
+                            'type': 'credit_overdue',
+                            'category': 'credit',
+                            'title': f'Credit Overdue — {od}d',
+                            'message': f'{cust_name} payment ({amt_txt}) is overdue by {od} day(s) since {_fmt(due_date)}.',
+                            'dueDate': due_iso,
+                            'daysOffset': days_until,
+                            'amount': round(receivable, 2),
+                        })
+
+        # 2. Vehicle compliance expiry alerts (RC / Insurance / Fitness / Pollution)
+        compliance_fields = [
+            ('RcExpiryDate', 'RC'),
+            ('InsuranceExpiryDate', 'Insurance'),
+            ('FitnessExpiryDate', 'Fitness'),
+            ('PollutionExpiryDate', 'Pollution (PUC)'),
+        ]
+        vehicles = Vehicle.objects.filter(CompanyId=company_id, IsActive=True)
+        for v in vehicles:
+            v_num = (v.VehicleNumber or '').strip()
+            v_name = (v.VehicleName or '').strip()
+            if 'godown' in v_num.lower() or 'godown' in v_name.lower():
+                continue
+            disp = v_num or v_name or f'Vehicle #{v.VehicleId}'
+            for field, label in compliance_fields:
+                exp_date = getattr(v, field, None)
+                if not exp_date:
+                    continue
+                days_until = (exp_date - today).days
+                exp_iso = exp_date.isoformat()
+                if days_until == 2:
+                    vehicle_alerts.append({
+                        'id': f'vehicle_due_2d:{v.VehicleId}:{field}:{today_iso}',
+                        'customerId': v.VehicleId,
+                        'customerName': disp,
+                        'phone': '',
+                        'type': 'vehicle_due_2d',
+                        'category': 'vehicle',
+                        'title': f'{label} Expiring in 2 Days',
+                        'message': f'{disp} — {label} expires on {_fmt(exp_date)}. Please renew soon.',
+                        'dueDate': exp_iso,
+                        'daysOffset': 2,
+                    })
+                elif days_until == 1:
+                    vehicle_alerts.append({
+                        'id': f'vehicle_due_1d:{v.VehicleId}:{field}:{today_iso}',
+                        'customerId': v.VehicleId,
+                        'customerName': disp,
+                        'phone': '',
+                        'type': 'vehicle_due_1d',
+                        'category': 'vehicle',
+                        'title': f'{label} Expiring Tomorrow',
+                        'message': f'{disp} — {label} expires tomorrow ({_fmt(exp_date)}).',
+                        'dueDate': exp_iso,
+                        'daysOffset': 1,
+                    })
+                elif days_until == 0:
+                    vehicle_alerts.append({
+                        'id': f'vehicle_due_today:{v.VehicleId}:{field}:{today_iso}',
+                        'customerId': v.VehicleId,
+                        'customerName': disp,
+                        'phone': '',
+                        'type': 'vehicle_due_today',
+                        'category': 'vehicle',
+                        'title': f'{label} Expires Today',
+                        'message': f'{disp} — {label} expires today ({_fmt(exp_date)}). Renew immediately.',
+                        'dueDate': exp_iso,
+                        'daysOffset': 0,
+                    })
+                elif days_until < 0:
+                    ex_days = abs(days_until)
+                    vehicle_alerts.append({
+                        'id': f'vehicle_expired:{v.VehicleId}:{field}:{today_iso}',
+                        'customerId': v.VehicleId,
+                        'customerName': disp,
+                        'phone': '',
+                        'type': 'vehicle_expired',
+                        'category': 'vehicle',
+                        'title': f'{label} Expired ({ex_days}d ago)',
+                        'message': f'{disp} — {label} expired on {_fmt(exp_date)} ({ex_days} day(s) ago).',
+                        'dueDate': exp_iso,
+                        'daysOffset': days_until,
+                    })
+
+        customer_alerts.sort(key=lambda a: a['daysOffset'])
+        vehicle_alerts.sort(key=lambda a: a['daysOffset'])
+
+        return Response({
+            'customer_alerts': customer_alerts,
+            'vehicle_alerts': vehicle_alerts,
+        })
 
 
 

@@ -11,7 +11,7 @@ from core.views import (
     GroupViewSet, LedgerViewSet, ProductPriceAuditViewSet, CustomerProductPriceViewSet,
     PurchaseViewSet, PaymentViewSet, LedgerLineViewSet, DeliveryNoteViewSet, ReceiptNoteViewSet,
     EndRouteDriverViewSet, SalesViewSet, ConnectionPackageViewSet, GodownViewSet,
-    FinancialYearViewSet, PaymentGroupViewSet
+    FinancialYearViewSet, PaymentGroupViewSet, NotificationAlertsView
 )
 
 
@@ -55,6 +55,7 @@ urlpatterns = [
     # Public and Supporting endpoints
     path('states/', StateListView.as_view(), name='states-list'),
     path('roles/', RoleListView.as_view(), name='roles-list'),
+    path('notifications/alerts/', NotificationAlertsView.as_view(), name='notification-alerts'),
     # Supporting static/media access through API
     re_path(r'^media/(?P<path>.*)$', serve, {
         'document_root': settings.MEDIA_ROOT

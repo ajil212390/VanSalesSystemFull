@@ -26,9 +26,7 @@ export interface CustomerAlert {
 }
 
 const READ_STORAGE_KEY = 'fg_customer_notif_read_v1';
-const SEEN_STORAGE_KEY = 'fg_customer_notif_seen_v1';
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
-const CLEANUP_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const CLEANUP_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function readStorageMap(key: string): Record<string, number> {
   try {
@@ -114,9 +112,6 @@ export function computeCustomerAlerts(
   const todayISO = formatISODate(today);
   const now = Date.now();
 
-  const seenMap = readStorageMap(SEEN_STORAGE_KEY);
-  let seenChanged = false;
-
   // Map receipts & receipt allocations by customer (same logic as ReceivablesReportPage)
   const receiptsMap = new Map<number, number>();
   const receiptAllocByCustomer = new Map<number, number>();
@@ -165,20 +160,10 @@ export function computeCustomerAlerts(
   const alerts: CustomerAlert[] = [];
 
   const maybePush = (alertData: Omit<CustomerAlert, 'firstSeenAt'>) => {
-    // Skip if already marked as read
+    // Skip if already marked as read (no 24h auto-expiry — stays until marked read or resolved)
     if (readMap[alertData.id]) return;
 
-    let firstSeenAt = seenMap[alertData.id];
-    if (!firstSeenAt) {
-      firstSeenAt = now;
-      seenMap[alertData.id] = firstSeenAt;
-      seenChanged = true;
-    }
-
-    // Auto-expire after 24 hours from when it first appeared
-    if (now - firstSeenAt >= TWENTY_FOUR_HOURS_MS) return;
-
-    alerts.push({ ...alertData, firstSeenAt });
+    alerts.push({ ...alertData, firstSeenAt: now });
   };
 
   ledgers.forEach((l: any) => {
@@ -329,10 +314,6 @@ export function computeCustomerAlerts(
     }
   });
 
-  if (seenChanged) {
-    writeStorageMap(SEEN_STORAGE_KEY, seenMap);
-  }
-
   // Sort: overdue first (most urgent), then due today, then due tomorrow
   return alerts.sort((a, b) => a.daysOffset - b.daysOffset);
 }
@@ -354,22 +335,11 @@ export function computeVehicleExpiryAlerts(
   const todayISO = formatISODate(today);
   const now = Date.now();
 
-  const seenMap = readStorageMap(SEEN_STORAGE_KEY);
-  let seenChanged = false;
   const alerts: CustomerAlert[] = [];
 
   const maybePush = (alertData: Omit<CustomerAlert, 'firstSeenAt'>) => {
     if (readMap[alertData.id]) return;
-
-    let firstSeenAt = seenMap[alertData.id];
-    if (!firstSeenAt) {
-      firstSeenAt = now;
-      seenMap[alertData.id] = firstSeenAt;
-      seenChanged = true;
-    }
-
-    if (now - firstSeenAt >= TWENTY_FOUR_HOURS_MS) return;
-    alerts.push({ ...alertData, firstSeenAt });
+    alerts.push({ ...alertData, firstSeenAt: now });
   };
 
   vehicles.forEach((v: any) => {
@@ -449,10 +419,6 @@ export function computeVehicleExpiryAlerts(
       }
     });
   });
-
-  if (seenChanged) {
-    writeStorageMap(SEEN_STORAGE_KEY, seenMap);
-  }
 
   return alerts.sort((a, b) => a.daysOffset - b.daysOffset);
 }
