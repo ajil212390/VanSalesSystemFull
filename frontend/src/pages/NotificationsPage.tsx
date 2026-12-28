@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Title,
   Text,
@@ -17,6 +17,7 @@ import {
   Center,
   Loader,
   Box,
+  Pagination,
 } from '@mantine/core';
 import {
   IconArrowLeft,
@@ -49,6 +50,12 @@ export const NotificationsPage: React.FC = () => {
   const [readFilter, setReadFilter] = useState<ReadFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [readMap, setReadMap] = useState<Record<string, number>>(() => getReadNotificationMap());
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 50;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [categoryFilter, readFilter, searchQuery]);
 
   const { data, isLoading, isFetching, refetch } = useQuery<{
     customer_alerts: CustomerAlert[];
@@ -105,6 +112,12 @@ export const NotificationsPage: React.FC = () => {
       return true;
     });
   }, [allAlerts, readMap, readFilter, categoryFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAlerts.length / PAGE_SIZE));
+  const paginatedAlerts = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredAlerts.slice(start, start + PAGE_SIZE);
+  }, [filteredAlerts, currentPage]);
 
   const handleMarkOneRead = (id: string) => {
     setReadMap(markNotificationRead(id));
@@ -436,7 +449,7 @@ export const NotificationsPage: React.FC = () => {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredAlerts.map((alert) => {
+                {paginatedAlerts.map((alert) => {
                   const isRead = !!readMap[alert.id];
                   const isOverdue = alert.daysOffset < 0;
                   const isToday = alert.daysOffset === 0;
@@ -508,6 +521,27 @@ export const NotificationsPage: React.FC = () => {
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && filteredAlerts.length > 0 && (
+          <Group
+            justify="space-between"
+            align="center"
+            px="md"
+            py="sm"
+            style={{ borderTop: '1px solid #f1f5f9', backgroundColor: '#fafafa' }}
+          >
+            <Text size="xs" c="dimmed">
+              Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredAlerts.length)} of {filteredAlerts.length} notifications
+            </Text>
+            <Pagination
+              total={totalPages}
+              value={currentPage}
+              onChange={setCurrentPage}
+              color="burgundy"
+              size="sm"
+              radius="md"
+            />
+          </Group>
         )}
       </Paper>
     </Stack>
