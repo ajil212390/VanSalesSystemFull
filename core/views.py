@@ -9614,9 +9614,51 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                     c_coll += c_val
                     b_coll += u_val
 
+                # Include standalone route collection receipts (e.g. TREC-* cash/UPI receipts) for this shift
+                shift_sale_identifiers = set()
+                for sale in sales_qs:
+                    if sale.SalesNo:
+                        shift_sale_identifiers.add(str(sale.SalesNo).strip().upper())
+                    if sale.InvoiceNo:
+                        shift_sale_identifiers.add(str(sale.InvoiceNo).strip().upper())
+
+                linked_pmt_ids = set()
+                if shift_sale_identifiers:
+                    linked_pmt_ids = set(
+                        BillwiseAllocation.objects.filter(
+                            ReferenceTable__in=['Receipt', 'Payment'],
+                            BillReference__in=shift_sale_identifiers
+                        ).values_list('ReferenceId', flat=True)
+                    )
+
+                all_shift_pmts = list(
+                    Payment.objects.filter(
+                        DeliveryNoteId=ref_dn.DeliveryNoteId
+                    ).exclude(Status='CANCELLED').prefetch_related('lines')
+                )
+                shift_standalone_pmts = []
+                for sp in all_shift_pmts:
+                    if sp.PaymentId in linked_pmt_ids:
+                        continue
+                    sp_narr = (sp.Narration or '').upper()
+                    if any(sid in sp_narr for sid in shift_sale_identifiers if sid):
+                        continue
+                    sp_ref = (sp.ReferenceNumber or sp.PaymentNo or '').strip().upper()
+                    if sp_ref and sp_ref in shift_sale_identifiers:
+                        continue
+                    shift_standalone_pmts.append(sp)
+
+                for sp in shift_standalone_pmts:
+                    for spl in sp.lines.all():
+                        sp_pm = (spl.PaymentMode or '').upper()
+                        if 'UPI' in sp_pm or 'BANK' in sp_pm or 'ONLINE' in sp_pm:
+                            b_coll += float(spl.Amount or 0)
+                        else:
+                            c_coll += float(spl.Amount or 0)
+
                 cash_amt = c_coll
                 bank_amt = b_coll
-                gross_amt = float(sales_qs.aggregate(s=Sum('PaidAmount'))['s'] or (cash_amt + bank_amt))
+                gross_amt = float(sales_qs.aggregate(s=Sum('PaidAmount'))['s'] or 0) + sum(float(sp.Amount or 0) for sp in shift_standalone_pmts)
 
                 trip_expenses_qs = RouteExpense.objects.filter(
                     CompanyId=company_id,
@@ -10797,7 +10839,12 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             total_filled = sum(p['FilledQty'] for p in prod_map.values())
             total_empty = sum(p['EmptyQty'] for p in prod_map.values())
 
-            status_str = 'SETTLED' if dn.Status == 'COMPLETED' else 'PENDING'
+            if dn.Status == 'COMPLETED':
+                status_str = 'SETTLED'
+            elif dn.Status == 'RECEIPT_PENDING':
+                status_str = 'AWAITING_RECEIPT'
+            else:
+                status_str = 'PENDING'
             net_balance = (cash_amt + bank_amt) - trip_expenses
 
             from core.models import Godown

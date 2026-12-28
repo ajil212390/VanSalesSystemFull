@@ -510,7 +510,7 @@ export const EndAllocationsPage: React.FC = () => {
     [dateFilteredData]
   );
   const settledCount = useMemo(
-    () => dateFilteredData.filter((i) => i.Status?.toUpperCase() === 'SETTLED').length,
+    () => dateFilteredData.filter((i) => ['SETTLED', 'AWAITING_RECEIPT'].includes(i.Status?.toUpperCase() || '')).length,
     [dateFilteredData]
   );
 
@@ -533,7 +533,7 @@ export const EndAllocationsPage: React.FC = () => {
       .filter((item) => {
         const s = item.Status?.toUpperCase() || '';
         if (statusFilter === 'pending' && s !== 'PENDING') return false;
-        if (statusFilter === 'settled' && s !== 'SETTLED') return false;
+        if (statusFilter === 'settled' && s !== 'SETTLED' && s !== 'AWAITING_RECEIPT') return false;
 
         if (!searchQuery.trim()) return true;
         const q = searchQuery.toLowerCase();
@@ -1022,7 +1022,9 @@ export const EndAllocationsPage: React.FC = () => {
                       fontWeight: 700,
                     }}
                   >
-                    {selectedItem.Status?.toUpperCase()}
+                    {selectedItem.Status?.toUpperCase() === 'AWAITING_RECEIPT'
+                      ? 'SENT TO DEPOT — AWAITING RECEIPT'
+                      : selectedItem.Status?.toUpperCase()}
                   </Badge>
                 </Group>
                 <Text size="xs" c="dimmed" mt={2}>
@@ -1922,6 +1924,10 @@ export const EndAllocationsPage: React.FC = () => {
                   >
                     Approve &amp; Settle Shift
                   </Button>
+                ) : selectedItem.Status?.toUpperCase() === 'AWAITING_RECEIPT' ? (
+                  <Badge size="lg" radius="sm" variant="light" color="orange" style={{ fontWeight: 700, borderColor: '#fde68a' }}>
+                    Sent to Godown — Awaiting Receipt Note Approval
+                  </Badge>
                 ) : (
                   <Badge size="lg" radius="sm" variant="light" color="burgundy" style={{ fontWeight: 700, borderColor: '#fbcfe8' }}>
                     Settlement Verified & Approved
@@ -2096,7 +2102,7 @@ export const EndAllocationsPage: React.FC = () => {
           <SimpleGrid cols={{ base: 1, sm: 2, md: 3 }} spacing="md" p="md">
             {filteredData.map((item) => {
               const amounts = parseSettlementAmounts(item);
-              const isSettled = item.Status?.toUpperCase() === 'SETTLED';
+              const isSettled = item.Status?.toUpperCase() === 'SETTLED' || item.Status?.toUpperCase() === 'AWAITING_RECEIPT';
 
               return (
                 <Paper
