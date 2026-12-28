@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Title,
   Paper,
@@ -17,6 +17,7 @@ import {
   Box,
   Badge,
   Tooltip,
+  Pagination,
 } from '@mantine/core';
 import {
   IconPlus,
@@ -79,6 +80,12 @@ export const ReceiptListPage: React.FC = () => {
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
   const [sortBy, setSortBy] = useState<string>('date_desc');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 50;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, dateFilter, customStartDate, customEndDate, sortBy]);
 
   // Fetch all payments/receipts
   const { data: allPayments = [], isLoading } = useQuery<ReceiptItem[]>({
@@ -254,6 +261,12 @@ export const ReceiptListPage: React.FC = () => {
 
     return result;
   }, [receipts, searchQuery, receiptNumMap, dateFilter, customStartDate, customEndDate, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredReceipts.length / PAGE_SIZE));
+  const paginatedReceipts = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredReceipts.slice(start, start + PAGE_SIZE);
+  }, [filteredReceipts, currentPage]);
 
 
 
@@ -468,7 +481,7 @@ export const ReceiptListPage: React.FC = () => {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {filteredReceipts.map((item) => {
+                {paginatedReceipts.map((item) => {
                   const firstLine = item.lines && item.lines.length > 0 ? item.lines[0] : null;
                   const dateStr = item.payment_date || (item.CreatedAt
                     ? new Date(item.CreatedAt).toISOString().split('T')[0]
@@ -618,6 +631,27 @@ export const ReceiptListPage: React.FC = () => {
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>
+        )}
+        {!isLoading && filteredReceipts.length > 0 && (
+          <Group
+            justify="space-between"
+            align="center"
+            px="md"
+            py="sm"
+            style={{ borderTop: '1px solid #f1f5f9', backgroundColor: '#fafafa' }}
+          >
+            <Text size="xs" c="dimmed">
+              Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredReceipts.length)} of {filteredReceipts.length} receipts
+            </Text>
+            <Pagination
+              total={totalPages}
+              value={currentPage}
+              onChange={setCurrentPage}
+              color="burgundy"
+              size="sm"
+              radius="md"
+            />
+          </Group>
         )}
       </Paper>
 
