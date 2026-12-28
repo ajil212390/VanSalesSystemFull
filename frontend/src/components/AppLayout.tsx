@@ -667,29 +667,41 @@ export const AppLayout: React.FC = () => {
                           </Text>
                         </div>
                       </Group>
-                      {totalAlertsCount > 0 ? (
-                        <Badge
-                          size="sm"
-                          variant="filled"
-                          styles={{
-                            root: {
-                              backgroundColor: '#800020',
-                              color: '#ffffff',
-                              fontWeight: 700,
-                              fontSize: 11,
-                              paddingLeft: 8,
-                              paddingRight: 8,
-                              borderRadius: 12,
-                            },
-                          }}
+                      <Group gap={6} align="center">
+                        {totalAlertsCount > 0 ? (
+                          <Badge
+                            size="sm"
+                            variant="filled"
+                            styles={{
+                              root: {
+                                backgroundColor: '#800020',
+                                color: '#ffffff',
+                                fontWeight: 700,
+                                fontSize: 10.5,
+                                paddingLeft: 8,
+                                paddingRight: 8,
+                                borderRadius: 12,
+                              },
+                            }}
+                          >
+                            {totalAlertsCount} Action Required
+                          </Badge>
+                        ) : (
+                          <Badge size="xs" variant="light" color="teal" styles={{ root: { fontWeight: 700 } }}>
+                            All Caught Up
+                          </Badge>
+                        )}
+                        <Button
+                          component={Link}
+                          to="/notifications"
+                          size="compact-xs"
+                          variant="light"
+                          color="burgundy"
+                          styles={{ root: { fontWeight: 700, fontSize: 10.5, height: 22, paddingLeft: 8, paddingRight: 8 } }}
                         >
-                          {totalAlertsCount} Action Required
-                        </Badge>
-                      ) : (
-                        <Badge size="xs" variant="light" color="teal" styles={{ root: { fontWeight: 700 } }}>
-                          All Caught Up
-                        </Badge>
-                      )}
+                          Show All
+                        </Button>
+                      </Group>
                     </Group>
                   </Box>
 
@@ -1110,7 +1122,18 @@ export const AppLayout: React.FC = () => {
 
                   {/* Notification Footer Action Bar */}
                   <Box p="xs" style={{ backgroundColor: '#f8fafc', borderTop: '1px solid #f1f5f9' }}>
-                    <Group grow gap="xs">
+                    <Group gap="xs" wrap="wrap" grow>
+                      <Button
+                        component={Link}
+                        to="/notifications"
+                        variant="filled"
+                        color="burgundy"
+                        size="xs"
+                        leftSection={<IconBell size={13} />}
+                        styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, paddingLeft: 8, paddingRight: 8, backgroundColor: '#800020' } }}
+                      >
+                        All Alerts
+                      </Button>
                       {vehicleAlertsCount > 0 && (
                         <Button
                           component={Link}
@@ -1118,8 +1141,8 @@ export const AppLayout: React.FC = () => {
                           variant="light"
                           color="burgundy"
                           size="xs"
-                          leftSection={<IconTruck size={14} />}
-                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32 } }}
+                          leftSection={<IconTruck size={13} />}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, paddingLeft: 8, paddingRight: 8 } }}
                         >
                           Vehicles ({vehicleAlertsCount})
                         </Button>
@@ -1131,10 +1154,10 @@ export const AppLayout: React.FC = () => {
                           variant="light"
                           color="burgundy"
                           size="xs"
-                          leftSection={<IconCoins size={14} />}
-                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32 } }}
+                          leftSection={<IconCoins size={13} />}
+                          styles={{ root: { fontWeight: 700, fontSize: 11, height: 32, paddingLeft: 8, paddingRight: 8 } }}
                         >
-                          Receivables ({customerAlertsCount})
+                          Receivables
                         </Button>
                       )}
                       {pendingReceiptNotesCount > 0 && (

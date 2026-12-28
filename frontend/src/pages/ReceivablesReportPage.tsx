@@ -1426,7 +1426,7 @@ export const ReceivablesReportPage: React.FC = () => {
                                 },
                               }}
                             >
-                              Overdue {debtor.deliveryOverdueDays}d
+                              Refill Overdue {debtor.deliveryOverdueDays}d
                             </Badge>
                           )}
                         </Group>
@@ -1500,7 +1500,7 @@ export const ReceivablesReportPage: React.FC = () => {
                         </Table.Td>
                         <Table.Td style={{ textAlign: 'center' }}>
                           <Badge size="sm" variant="light" styles={{ root: { backgroundColor: '#fdf2f4', color: '#800020', fontWeight: 700 } }}>
-                            Overdue {debtor.deliveryOverdueDays}d
+                            Refill Overdue {debtor.deliveryOverdueDays}d
                           </Badge>
                         </Table.Td>
                         <Table.Td style={{ textAlign: 'right', fontWeight: 800, fontSize: 14, color: '#800020', fontVariantNumeric: 'tabular-nums' }}>
