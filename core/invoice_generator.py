@@ -3109,7 +3109,7 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
                 if f_sec and f_sec != '0':
                     for part in f_sec.split(','):
                         if 'x' in part:
-                            p_nm, q_s = part.split('x')
+                            p_nm, q_s = part.rsplit('x', 1)
                             f_by_prod[p_nm.strip().lower()] = int(float(q_s.strip()))
             e_m = re.search(r'Empty:\s*([^•|]+)', remarks)
             if e_m:
@@ -3117,7 +3117,7 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
                 if e_sec and e_sec != '0':
                     for part in e_sec.split(','):
                         if 'x' in part:
-                            p_nm, q_s = part.split('x')
+                            p_nm, q_s = part.rsplit('x', 1)
                             e_by_prod[p_nm.strip().lower()] = int(float(q_s.strip()))
         except Exception:
             pass

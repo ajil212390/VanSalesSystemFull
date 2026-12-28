@@ -9781,7 +9781,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                             if f_section and f_section != '0':
                                 for part in f_section.split(','):
                                     if 'x' in part:
-                                        p_nm, q_s = part.split('x')
+                                        p_nm, q_s = part.rsplit('x', 1)
                                         cnt = int(float(q_s.strip()))
                                         if cnt > 0:
                                             full_breakdown.append({'product': p_nm.strip(), 'qty': cnt})
@@ -9793,7 +9793,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                             if e_section and e_section != '0':
                                 for part in e_section.split(','):
                                     if 'x' in part:
-                                        p_nm, q_s = part.split('x')
+                                        p_nm, q_s = part.rsplit('x', 1)
                                         cnt = int(float(q_s.strip()))
                                         if cnt > 0:
                                             empty_breakdown.append({'product': p_nm.strip(), 'qty': cnt})
@@ -10291,7 +10291,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                     if f_sec and f_sec != '0':
                         for part in f_sec.split(','):
                             if 'x' in part:
-                                p_nm, q_s = part.split('x')
+                                p_nm, q_s = part.rsplit('x', 1)
                                 f_by_prod[p_nm.strip().lower()] = Decimal(str(q_s.strip()))
                 e_m = re.search(r'Empty:\s*([^•|]+)', rem_text)
                 if e_m:
@@ -10299,7 +10299,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                     if e_sec and e_sec != '0':
                         for part in e_sec.split(','):
                             if 'x' in part:
-                                p_nm, q_s = part.split('x')
+                                p_nm, q_s = part.rsplit('x', 1)
                                 e_by_prod[p_nm.strip().lower()] = Decimal(str(q_s.strip()))
             except Exception:
                 pass
@@ -11954,6 +11954,31 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                                 shift_cash_total += Decimal(c_m.group(1).replace(',', ''))
                             else:
                                 shift_cash_total += paid
+                    # Include standalone shift cash receipts (TREC-*) in remarks Cash Collected total
+                    shift_sale_ids_set = {
+                        str(x).strip().upper()
+                        for s in sales_list if s.Status != 'CANCELLED'
+                        for x in (s.SalesNo, s.InvoiceNo) if x
+                    }
+                    linked_r_pids = set(
+                        BillwiseAllocation.objects.filter(
+                            ReferenceTable__in=['Receipt', 'Payment'],
+                            BillReference__in=shift_sale_ids_set
+                        ).values_list('ReferenceId', flat=True)
+                    ) if shift_sale_ids_set else set()
+                    for sp in Payment.objects.filter(DeliveryNoteId=dn.DeliveryNoteId).exclude(Status='CANCELLED').prefetch_related('lines'):
+                        if sp.PaymentId in linked_r_pids:
+                            continue
+                        sp_narr = (sp.Narration or '').upper()
+                        if any(sid in sp_narr for sid in shift_sale_ids_set if sid):
+                            continue
+                        sp_ref = (sp.ReferenceNumber or sp.PaymentNo or '').strip().upper()
+                        if sp_ref and sp_ref in shift_sale_ids_set:
+                            continue
+                        for spl in sp.lines.all():
+                            sp_pm = (spl.PaymentMode or '').upper()
+                            if not any(k in sp_pm for k in ['UPI', 'BANK', 'ONLINE']):
+                                shift_cash_total += Decimal(str(spl.Amount or 0))
                     cash_str = f" • Cash Collected: ₹{shift_cash_total:,.2f}" if shift_cash_total > 0 else ""
 
                     transfer_dn = DeliveryNote.objects.create(
@@ -12272,7 +12297,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
 
         latest_dn = dn_qs.order_by('-DeliveryNoteId').first()
         if latest_dn:
-            is_settled = (latest_dn.Status == 'COMPLETED')
+            is_settled = (latest_dn.Status in ('COMPLETED', 'SETTLED', 'RECEIPT_PENDING'))
             is_pending = (latest_dn.Status == 'PENDING_APPROVAL')
             has_ended = is_settled or is_pending
 
