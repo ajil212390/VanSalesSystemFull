@@ -33,29 +33,21 @@ import {
 } from '@tabler/icons-react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import {
-  type CustomerAlert,
-  getReadNotificationMap,
-  markNotificationRead,
-  markAllNotificationsRead,
-} from '../utils/customerNotifications';
+import { type CustomerAlert } from '../utils/customerNotifications';
 import { apiClient } from '../api/client';
 
 type CategoryFilter = 'ALL' | 'DELIVERY' | 'CREDIT' | 'VEHICLE';
-type ReadFilter = 'UNREAD' | 'ALL' | 'READ';
 
 export const NotificationsPage: React.FC = () => {
   const navigate = useNavigate();
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('ALL');
-  const [readFilter, setReadFilter] = useState<ReadFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [readMap, setReadMap] = useState<Record<string, number>>(() => getReadNotificationMap());
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 50;
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [categoryFilter, readFilter, searchQuery]);
+  }, [categoryFilter, searchQuery]);
 
   const { data, isLoading, isFetching, refetch } = useQuery<{
     customer_alerts: CustomerAlert[];
@@ -80,24 +72,17 @@ export const NotificationsPage: React.FC = () => {
   }, [data]);
 
   const counts = useMemo(() => {
-    const isUnread = (a: CustomerAlert) => !readMap[a.id];
-    const pool = readFilter === 'UNREAD' ? allAlerts.filter(isUnread) : readFilter === 'READ' ? allAlerts.filter((a) => !!readMap[a.id]) : allAlerts;
     return {
-      all: pool.length,
-      delivery: pool.filter((a) => a.category === 'delivery').length,
-      credit: pool.filter((a) => a.category === 'credit').length,
-      vehicle: pool.filter((a) => a.category === 'vehicle').length,
-      totalUnread: allAlerts.filter(isUnread).length,
-      totalRead: allAlerts.filter((a) => !!readMap[a.id]).length,
+      all: allAlerts.length,
+      delivery: allAlerts.filter((a) => a.category === 'delivery').length,
+      credit: allAlerts.filter((a) => a.category === 'credit').length,
+      vehicle: allAlerts.filter((a) => a.category === 'vehicle').length,
     };
-  }, [allAlerts, readMap, readFilter]);
+  }, [allAlerts]);
 
   const filteredAlerts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allAlerts.filter((a) => {
-      const isRead = !!readMap[a.id];
-      if (readFilter === 'UNREAD' && isRead) return false;
-      if (readFilter === 'READ' && !isRead) return false;
       if (categoryFilter === 'DELIVERY' && a.category !== 'delivery') return false;
       if (categoryFilter === 'CREDIT' && a.category !== 'credit') return false;
       if (categoryFilter === 'VEHICLE' && a.category !== 'vehicle') return false;
@@ -111,23 +96,13 @@ export const NotificationsPage: React.FC = () => {
       }
       return true;
     });
-  }, [allAlerts, readMap, readFilter, categoryFilter, searchQuery]);
+  }, [allAlerts, categoryFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAlerts.length / PAGE_SIZE));
   const paginatedAlerts = useMemo(() => {
     const start = (currentPage - 1) * PAGE_SIZE;
     return filteredAlerts.slice(start, start + PAGE_SIZE);
   }, [filteredAlerts, currentPage]);
-
-  const handleMarkOneRead = (id: string) => {
-    setReadMap(markNotificationRead(id));
-  };
-
-  const handleMarkFilteredRead = () => {
-    const unreadIds = filteredAlerts.filter((a) => !readMap[a.id]).map((a) => a.id);
-    if (unreadIds.length === 0) return;
-    setReadMap(markAllNotificationsRead(unreadIds));
-  };
 
   const showAmountCol = categoryFilter !== 'VEHICLE';
 
@@ -141,7 +116,6 @@ export const NotificationsPage: React.FC = () => {
         ? 'Vehicle Renewals & Expiry'
         : 'All Notifications & Alerts';
 
-    const readLabel = readFilter === 'UNREAD' ? 'Unread Only' : readFilter === 'READ' ? 'Read Only' : 'All (Read & Unread)';
     const nowStr = new Date().toLocaleString('en-IN');
 
     const escapeHtml = (s: string) =>
@@ -156,7 +130,6 @@ export const NotificationsPage: React.FC = () => {
         const cat = a.category === 'delivery' ? 'Refill' : a.category === 'credit' ? 'Credit' : 'Vehicle';
         const amt = a.amount != null ? `₹${Number(a.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
         const dueFmt = a.dueDate ? a.dueDate.split('-').reverse().join('/') : '—';
-        const status = readMap[a.id] ? 'Read' : 'Unread';
         return `
           <tr>
             <td style="text-align:center;">${idx + 1}</td>
@@ -165,7 +138,6 @@ export const NotificationsPage: React.FC = () => {
             <td><strong>${escapeHtml(a.title)}</strong></td>
             <td style="text-align:center;">${dueFmt}</td>
             ${showAmountCol ? `<td style="text-align:right;">${amt}</td>` : ''}
-            <td style="text-align:center;">${status}</td>
           </tr>
         `;
       })
@@ -191,9 +163,8 @@ export const NotificationsPage: React.FC = () => {
         <body>
           <h1>${escapeHtml(categoryLabel)}</h1>
           <div class="meta">
-            Filter: <strong>${escapeHtml(readLabel)}</strong>
-            ${searchQuery.trim() ? ` &bull; Search: <strong>${escapeHtml(searchQuery.trim())}</strong>` : ''}
-            &bull; Total: <strong>${filteredAlerts.length}</strong>
+            ${searchQuery.trim() ? `Search: <strong>${escapeHtml(searchQuery.trim())}</strong> &bull; ` : ''}
+            Total: <strong>${filteredAlerts.length}</strong>
             &bull; Printed: ${escapeHtml(nowStr)}
           </div>
           <table>
@@ -205,11 +176,10 @@ export const NotificationsPage: React.FC = () => {
                 <th>Alert Details</th>
                 <th style="width:90px;text-align:center;">Due Date</th>
                 ${showAmountCol ? '<th style="width:100px;text-align:right;">Pending (₹)</th>' : ''}
-                <th style="width:65px;text-align:center;">Status</th>
               </tr>
             </thead>
             <tbody>
-              ${rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:24px;color:#64748b;">No matching notifications.</td></tr>'}
+              ${rowsHtml || '<tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b;">No matching notifications.</td></tr>'}
             </tbody>
           </table>
           <script>window.onload = function() { window.print(); };</script>
@@ -267,19 +237,6 @@ export const NotificationsPage: React.FC = () => {
           </Tooltip>
 
           <Button
-            variant="light"
-            color="burgundy"
-            radius="md"
-            size="sm"
-            fw={600}
-            leftSection={<IconCheck size={16} />}
-            disabled={!filteredAlerts.some((a) => !readMap[a.id])}
-            onClick={handleMarkFilteredRead}
-          >
-            Mark Filtered Read
-          </Button>
-
-          <Button
             color="burgundy"
             radius="md"
             size="sm"
@@ -312,7 +269,7 @@ export const NotificationsPage: React.FC = () => {
             <IconBell size={18} color="#800020" />
           </Group>
           <Text fw={800} size="24px" c="#0f172a">{counts.all}</Text>
-          <Text size="xs" c="dimmed">{counts.totalUnread} unread total</Text>
+          <Text size="xs" c="dimmed">Live active alerts</Text>
         </Paper>
 
         <Paper
@@ -401,19 +358,6 @@ export const NotificationsPage: React.FC = () => {
                 { label: `Vehicles (${counts.vehicle})`, value: 'VEHICLE' },
               ]}
             />
-
-            <SegmentedControl
-              value={readFilter}
-              onChange={(v: any) => setReadFilter(v)}
-              color="gray"
-              radius="xl"
-              size="xs"
-              data={[
-                { label: 'All', value: 'ALL' },
-                { label: `Unread (${counts.totalUnread})`, value: 'UNREAD' },
-                { label: `Read (${counts.totalRead})`, value: 'READ' },
-              ]}
-            />
           </Group>
 
           <Badge variant="light" color="burgundy" size="md" radius="sm" fw={700}>
@@ -445,12 +389,11 @@ export const NotificationsPage: React.FC = () => {
                   {showAmountCol && (
                     <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'right', width: 130 }}>Pending (₹)</Table.Th>
                   )}
-                  <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'center', width: 165 }}>Actions</Table.Th>
+                  <Table.Th style={{ color: '#800020', fontWeight: 700, fontSize: 11, textTransform: 'uppercase', textAlign: 'center', width: 80 }}>Open</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {paginatedAlerts.map((alert) => {
-                  const isRead = !!readMap[alert.id];
                   const isOverdue = alert.daysOffset < 0;
                   const isToday = alert.daysOffset === 0;
                   const badgeBg = isOverdue ? '#fdf2f4' : isToday ? '#fff7ed' : '#fffbeb';
@@ -459,7 +402,7 @@ export const NotificationsPage: React.FC = () => {
                   const targetRoute = alert.category === 'vehicle' ? '/vehicles' : '/receivables';
 
                   return (
-                    <Table.Tr key={alert.id} style={{ opacity: isRead ? 0.65 : 1 }}>
+                    <Table.Tr key={alert.id}>
                       <Table.Td>
                         <Stack gap={1}>
                           <Text size="sm" fw={700} c="#0f172a">{alert.customerName}</Text>
@@ -494,26 +437,11 @@ export const NotificationsPage: React.FC = () => {
                         </Table.Td>
                       )}
                       <Table.Td style={{ textAlign: 'center' }}>
-                        <Group gap={6} justify="center" wrap="nowrap">
-                          {!isRead ? (
-                            <Button
-                              size="compact-xs"
-                              variant="light"
-                              color="burgundy"
-                              leftSection={<IconCheck size={12} />}
-                              onClick={() => handleMarkOneRead(alert.id)}
-                            >
-                              Mark Read
-                            </Button>
-                          ) : (
-                            <Badge size="xs" variant="outline" color="gray">Read</Badge>
-                          )}
-                          <Tooltip label={`Open ${alert.category === 'vehicle' ? 'Vehicles' : 'Receivables'}`} withArrow position="top">
-                            <ActionIcon size="sm" variant="subtle" color="gray" onClick={() => navigate(targetRoute)}>
-                              <IconExternalLink size={15} />
-                            </ActionIcon>
-                          </Tooltip>
-                        </Group>
+                        <Tooltip label={`Open ${alert.category === 'vehicle' ? 'Vehicles' : 'Receivables'}`} withArrow position="top">
+                          <ActionIcon size="sm" variant="subtle" color="gray" onClick={() => navigate(targetRoute)}>
+                            <IconExternalLink size={15} />
+                          </ActionIcon>
+                        </Tooltip>
                       </Table.Td>
                     </Table.Tr>
                   );

@@ -62,12 +62,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../store/authStore';
 import { apiClient } from '../api/client';
 import { ErrorBoundary } from './ErrorBoundary';
-import {
-  type CustomerAlert,
-  getReadNotificationMap,
-  markNotificationRead,
-  markAllNotificationsRead,
-} from '../utils/customerNotifications';
+import { type CustomerAlert } from '../utils/customerNotifications';
 
 interface NavSubItem {
   label: string;
@@ -144,18 +139,6 @@ export const AppLayout: React.FC = () => {
   const pendingReceiptNotesCount = pendingReceiptNotes.length;
 
   // Customer Delivery Frequency, Credit Days & Vehicle Expiry Alerts (server-side query)
-  const [readNotifMap, setReadNotifMap] = useState<Record<string, number>>(() => getReadNotificationMap());
-
-  useEffect(() => {
-    const syncReadMap = () => setReadNotifMap(getReadNotificationMap());
-    window.addEventListener('fg-notif-read-changed', syncReadMap);
-    window.addEventListener('storage', syncReadMap);
-    return () => {
-      window.removeEventListener('fg-notif-read-changed', syncReadMap);
-      window.removeEventListener('storage', syncReadMap);
-    };
-  }, []);
-
   const { data: alertsData } = useQuery<{ customer_alerts: CustomerAlert[]; vehicle_alerts: CustomerAlert[] }>({
     queryKey: ['notification-alerts'],
     queryFn: async () => {
@@ -168,36 +151,18 @@ export const AppLayout: React.FC = () => {
 
   const customerAlerts = useMemo(() => {
     if (!isAdmin && !isManager) return [];
-    return (alertsData?.customer_alerts || []).filter((a) => !readNotifMap[a.id]);
-  }, [isAdmin, isManager, alertsData, readNotifMap]);
+    return alertsData?.customer_alerts || [];
+  }, [isAdmin, isManager, alertsData]);
 
   const vehicleExpiryAlerts = useMemo(() => {
     if (!isAdmin && !isManager) return [];
-    return (alertsData?.vehicle_alerts || []).filter((a) => !readNotifMap[a.id]);
-  }, [isAdmin, isManager, alertsData, readNotifMap]);
+    return alertsData?.vehicle_alerts || [];
+  }, [isAdmin, isManager, alertsData]);
 
   const customerAlertsCount = customerAlerts.length;
   const vehicleAlertsCount = vehicleExpiryAlerts.length;
   const bellBadgeCount = pendingEndRoutes.length;
   const totalAlertsCount = pendingEndRoutes.length + pendingReceiptNotesCount + customerAlertsCount + vehicleAlertsCount;
-
-  const handleMarkOneRead = (e: React.MouseEvent, id: string) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setReadNotifMap(markNotificationRead(id));
-  };
-
-  const handleMarkAllCustomerRead = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setReadNotifMap(markAllNotificationsRead(customerAlerts.map((a) => a.id)));
-  };
-
-  const handleMarkAllVehicleRead = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setReadNotifMap(markAllNotificationsRead(vehicleExpiryAlerts.map((a) => a.id)));
-  };
 
   const handleLogout = () => {
     logout();
@@ -814,7 +779,7 @@ export const AppLayout: React.FC = () => {
                           </Badge>
                         </Group>
 
-                        {pendingEndRoutes.slice(0, 4).map((item: any) => (
+                        {pendingEndRoutes.slice(0, 3).map((item: any) => (
                           <Menu.Item
                             key={item.EndRouteDriverId}
                             component={Link}
@@ -886,18 +851,9 @@ export const AppLayout: React.FC = () => {
                               Delivery &amp; Credit Reminders ({customerAlertsCount})
                             </Text>
                           </Group>
-                          <Button
-                            variant="subtle"
-                            color="burgundy"
-                            size="compact-xs"
-                            onClick={handleMarkAllCustomerRead}
-                            styles={{ root: { fontSize: 10, fontWeight: 700, height: 20, padding: '0 6px' } }}
-                          >
-                            Mark all read
-                          </Button>
                         </Group>
 
-                        {customerAlerts.slice(0, 12).map((alert) => {
+                        {customerAlerts.slice(0, 3).map((alert) => {
                           const isOverdue = alert.daysOffset < 0;
                           const isToday = alert.daysOffset === 0;
                           const bgColor = isOverdue ? '#fdf2f4' : isToday ? '#fff7ed' : '#fffbeb';
@@ -950,45 +906,22 @@ export const AppLayout: React.FC = () => {
                                       {badgeLabel}
                                     </Badge>
                                   </Group>
-
-                                  <Tooltip label="Mark as read (dismiss)" withArrow position="left">
-                                    <ActionIcon
-                                      size="xs"
-                                      variant="subtle"
-                                      color="gray"
-                                      onClick={(e) => handleMarkOneRead(e, alert.id)}
-                                      style={{ flexShrink: 0 }}
-                                    >
-                                      <IconCheck size={14} color={accentColor} />
-                                    </ActionIcon>
-                                  </Tooltip>
                                 </Group>
 
                                 <Text size="11.5px" c="#334155" style={{ lineHeight: 1.35 }}>
                                   {alert.message}
                                 </Text>
 
-                                <Group justify="space-between" align="center" mt={2}>
-                                  <Text size="10px" c="#64748b" fw={600}>
-                                    {alert.phone ? `📞 ${alert.phone}` : 'Click to open Receivables'}
-                                  </Text>
-                                  <Text
-                                    size="10.5px"
-                                    fw={700}
-                                    c={accentColor}
-                                    onClick={(e) => handleMarkOneRead(e, alert.id)}
-                                    style={{ cursor: 'pointer', textDecoration: 'underline' }}
-                                  >
-                                    Mark as read
-                                  </Text>
-                                </Group>
+                                <Text size="10px" c="#64748b" fw={600} mt={2}>
+                                  {alert.phone ? `📞 ${alert.phone}` : 'Click to open Receivables'}
+                                </Text>
                               </Stack>
                             </Box>
                           );
                         })}
-                        {customerAlertsCount > 12 && (
+                        {customerAlertsCount > 3 && (
                           <Text size="11px" c="dimmed" ta="center" py={4}>
-                            +{customerAlertsCount - 12} more reminders — open Receivables to view all
+                            +{customerAlertsCount - 3} more reminders — open All Alerts to view all
                           </Text>
                         )}
                       </Box>
@@ -1004,18 +937,9 @@ export const AppLayout: React.FC = () => {
                               Vehicle Renewals &amp; Expiry ({vehicleAlertsCount})
                             </Text>
                           </Group>
-                          <Button
-                            variant="subtle"
-                            color="burgundy"
-                            size="compact-xs"
-                            onClick={handleMarkAllVehicleRead}
-                            styles={{ root: { fontSize: 10, fontWeight: 700, height: 20, padding: '0 6px' } }}
-                          >
-                            Mark all read
-                          </Button>
                         </Group>
 
-                        {vehicleExpiryAlerts.slice(0, 10).map((alert) => {
+                        {vehicleExpiryAlerts.slice(0, 3).map((alert) => {
                           const isExpired = alert.daysOffset < 0;
                           const isToday = alert.daysOffset === 0;
                           const bgColor = isExpired ? '#fdf2f4' : isToday ? '#fff7ed' : '#fffbeb';
@@ -1063,45 +987,22 @@ export const AppLayout: React.FC = () => {
                                       Vehicle
                                     </Badge>
                                   </Group>
-
-                                  <Tooltip label="Mark as read (dismiss)" withArrow position="left">
-                                    <ActionIcon
-                                      size="xs"
-                                      variant="subtle"
-                                      color="gray"
-                                      onClick={(e) => handleMarkOneRead(e, alert.id)}
-                                      style={{ flexShrink: 0 }}
-                                    >
-                                      <IconCheck size={14} color={accentColor} />
-                                    </ActionIcon>
-                                  </Tooltip>
                                 </Group>
 
                                 <Text size="11.5px" c="#334155" style={{ lineHeight: 1.35 }}>
                                   {alert.message}
                                 </Text>
 
-                                <Group justify="space-between" align="center" mt={2}>
-                                  <Text size="10px" c="#64748b" fw={600}>
-                                    Click to open Vehicles
-                                  </Text>
-                                  <Text
-                                    size="10.5px"
-                                    fw={700}
-                                    c={accentColor}
-                                    onClick={(e) => handleMarkOneRead(e, alert.id)}
-                                    style={{ cursor: 'pointer', textDecoration: 'underline' }}
-                                  >
-                                    Mark as read
-                                  </Text>
-                                </Group>
+                                <Text size="10px" c="#64748b" fw={600} mt={2}>
+                                  Click to open Vehicles
+                                </Text>
                               </Stack>
                             </Box>
                           );
                         })}
-                        {vehicleAlertsCount > 10 && (
+                        {vehicleAlertsCount > 3 && (
                           <Text size="11px" c="dimmed" ta="center" py={4}>
-                            +{vehicleAlertsCount - 10} more vehicle alerts — open Vehicles to view all
+                            +{vehicleAlertsCount - 3} more vehicle alerts — open Vehicles to view all
                           </Text>
                         )}
                       </Box>
