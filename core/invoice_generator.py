@@ -3213,6 +3213,280 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
     story.append(items_table)
     story.append(Spacer(1, 10))
 
+    # Shift Sales, Receipts, Credit & Travel Expenses Section (for shift/cross-depot Receipt Notes)
+    if not is_supplier_refill:
+        try:
+            from core.models import DeliveryNote, Sales, Payment, BillwiseAllocation, RouteExpense
+            from django.db.models import Q, Sum
+            m_dn = re.search(r'\(Shift DN ID:\s*(\d+)\)', remarks)
+            ref_dn = None
+            if m_dn:
+                ref_dn = DeliveryNote.objects.filter(CompanyId=company_id, DeliveryNoteId=int(m_dn.group(1))).first()
+            if not ref_dn and alloc:
+                ref_dn = DeliveryNote.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver=alloc,
+                    DeliveryDate=receipt_note.ReceiptDate
+                ).exclude(Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')).first()
+
+            if ref_dn:
+                s_qs = Sales.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver_id=ref_dn.RouteVehicleDriver_id
+                ).exclude(Status='CANCELLED').select_related('CustomerLedger').order_by('SalesId')
+                if ref_dn.DeliveryNoteId:
+                    s_qs = s_qs.filter(
+                        Q(RouteTripId=ref_dn.DeliveryNoteId) |
+                        (Q(RouteTripId__isnull=True) & (
+                            Q(CreatedAt__gte=ref_dn.CreatedAt) if ref_dn.CreatedAt else Q(SalesDate=ref_dn.DeliveryDate)
+                        ))
+                    )
+                prev_dn_pdf = DeliveryNote.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver_id=ref_dn.RouteVehicleDriver_id,
+                    DeliveryNoteId__lt=ref_dn.DeliveryNoteId
+                ).exclude(Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')).order_by('-DeliveryNoteId').first()
+                next_dn_pdf = DeliveryNote.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver_id=ref_dn.RouteVehicleDriver_id,
+                    DeliveryNoteId__gt=ref_dn.DeliveryNoteId
+                ).exclude(Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')).order_by('DeliveryNoteId').first()
+                if prev_dn_pdf and prev_dn_pdf.CreatedAt:
+                    s_qs = s_qs.filter(
+                        Q(RouteTripId=ref_dn.DeliveryNoteId) |
+                        (Q(RouteTripId__isnull=True) & Q(CreatedAt__gt=prev_dn_pdf.CreatedAt))
+                    )
+                if next_dn_pdf and next_dn_pdf.CreatedAt:
+                    s_qs = s_qs.filter(
+                        Q(RouteTripId=ref_dn.DeliveryNoteId) |
+                        (Q(RouteTripId__isnull=True) & Q(CreatedAt__lt=next_dn_pdf.CreatedAt))
+                    )
+
+                pdf_sales = list(s_qs)
+                sale_ids_set = set()
+                for s in pdf_sales:
+                    if s.SalesNo:
+                        sale_ids_set.add(str(s.SalesNo).strip().upper())
+                    if s.InvoiceNo:
+                        sale_ids_set.add(str(s.InvoiceNo).strip().upper())
+
+                linked_pids = set()
+                if sale_ids_set:
+                    linked_pids = set(
+                        BillwiseAllocation.objects.filter(
+                            ReferenceTable__in=['Receipt', 'Payment'],
+                            BillReference__in=sale_ids_set
+                        ).values_list('ReferenceId', flat=True)
+                    )
+                all_pdf_pmts = list(
+                    Payment.objects.filter(DeliveryNoteId=ref_dn.DeliveryNoteId)
+                    .exclude(Status='CANCELLED').select_related('PartyLedger').prefetch_related('lines').order_by('PaymentId')
+                )
+                standalone_pmts_pdf = []
+                for sp in all_pdf_pmts:
+                    if sp.PaymentId in linked_pids:
+                        continue
+                    sp_narr = (sp.Narration or '').upper()
+                    if any(sid in sp_narr for sid in sale_ids_set if sid):
+                        continue
+                    sp_ref = (sp.ReferenceNumber or sp.PaymentNo or '').strip().upper()
+                    if sp_ref and sp_ref in sale_ids_set:
+                        continue
+                    standalone_pmts_pdf.append(sp)
+
+                exp_qs_pdf = RouteExpense.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver_id=ref_dn.RouteVehicleDriver_id
+                ).order_by('ExpenseId')
+                if ref_dn.CreatedAt:
+                    exp_qs_pdf = exp_qs_pdf.filter(CreatedAt__gte=ref_dn.CreatedAt)
+                if next_dn_pdf and next_dn_pdf.CreatedAt:
+                    exp_qs_pdf = exp_qs_pdf.filter(CreatedAt__lt=next_dn_pdf.CreatedAt)
+                pdf_expenses = list(exp_qs_pdf)
+
+                # Calculate cash/bank/credit totals
+                pdf_cash_coll = 0.0
+                pdf_bank_coll = 0.0
+                pdf_credit_tot = 0.0
+                pdf_gross_billed = 0.0
+
+                if pdf_sales or standalone_pmts_pdf:
+                    sec_title_style = ParagraphStyle('RnSecT', fontName=FONT_BOLD, fontSize=9, leading=12, textColor=PRIMARY_COLOR, spaceBefore=2, spaceAfter=3)
+                    story.append(Paragraph("<b>TRIP SALES, RECEIPTS &amp; CREDIT DETAILS</b>", sec_title_style))
+
+                    sr_widths = [26, 94, 175, 58, 88, 104]
+                    sr_rows = [[
+                        Paragraph("Sl", th_style),
+                        Paragraph("Invoice / Ref #", ParagraphStyle('SrThL', parent=th_style, alignment=0)),
+                        Paragraph("Customer", ParagraphStyle('SrThC', parent=th_style, alignment=0)),
+                        Paragraph("Mode", th_style),
+                        Paragraph("Bill Amt", ParagraphStyle('SrThR1', parent=th_style, alignment=2)),
+                        Paragraph("Collected / Status", ParagraphStyle('SrThR2', parent=th_style, alignment=2)),
+                    ]]
+                    sl_i = 0
+                    for s in pdf_sales:
+                        sl_i += 1
+                        g_tot = float(s.GrandTotal or 0)
+                        p_amt = float(s.PaidAmount if s.PaidAmount is not None else 0)
+                        pm = (s.PaymentMethod or 'Cash').upper()
+                        pdf_gross_billed += g_tot
+
+                        if pm == 'SPLIT':
+                            c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '')
+                            u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '')
+                            c_v = float(c_m.group(1).replace(',', '')) if c_m else 0.0
+                            u_v = float(u_m.group(1).replace(',', '')) if u_m else 0.0
+                            if c_v <= 0 and u_v <= 0:
+                                c_v = p_amt
+                            pdf_cash_coll += c_v
+                            pdf_bank_coll += u_v
+                        elif any(k in pm for k in ['UPI', 'BANK', 'ONLINE', 'CARD', 'DIGITAL', 'CHEQUE']):
+                            pdf_bank_coll += p_amt
+                        else:
+                            pdf_cash_coll += p_amt
+
+                        bal = max(0.0, g_tot - p_amt)
+                        if p_amt <= 0 and g_tot > 0:
+                            pdf_credit_tot += g_tot
+                            st_html = "<font color='#DC2626'><b>UNPAID (CREDIT)</b></font>"
+                        elif p_amt >= g_tot and g_tot > 0:
+                            st_html = f"<font color='#16A34A'><b>Rs. {p_amt:,.2f} (PAID)</b></font>"
+                        elif p_amt > 0 and bal > 0:
+                            pdf_credit_tot += bal
+                            st_html = f"<b>Rs. {p_amt:,.2f}</b><br/><font size=7 color='#DC2626'>Bal: Rs. {bal:,.2f}</font>"
+                        else:
+                            st_html = f"Rs. {p_amt:,.2f}"
+
+                        ref_lbl = s.InvoiceNo or s.SalesNo or f"SAL-{s.SalesId}"
+                        cust_lbl = s.CustomerLedger.LedgerName if s.CustomerLedger else "Walk-in Customer"
+                        sr_rows.append([
+                            Paragraph(str(sl_i), cell_center),
+                            Paragraph(f"<b>{ref_lbl}</b>", cell_norm),
+                            Paragraph(cust_lbl, cell_norm),
+                            Paragraph(pm, cell_center),
+                            Paragraph(f"Rs. {g_tot:,.2f}", cell_right),
+                            Paragraph(st_html, cell_right),
+                        ])
+
+                    for sp in standalone_pmts_pdf:
+                        sl_i += 1
+                        sp_amt = float(sp.Amount or 0)
+                        sp_modes = [((spl.PaymentMode or 'Cash').upper()) for spl in sp.lines.all()]
+                        sp_c = sum(float(spl.Amount or 0) for spl in sp.lines.all() if not any(k in (spl.PaymentMode or '').upper() for k in ['UPI', 'BANK', 'ONLINE']))
+                        sp_u = sum(float(spl.Amount or 0) for spl in sp.lines.all() if any(k in (spl.PaymentMode or '').upper() for k in ['UPI', 'BANK', 'ONLINE']))
+                        pdf_cash_coll += sp_c
+                        pdf_bank_coll += sp_u
+                        mode_lbl = 'SPLIT' if (sp_c > 0 and sp_u > 0) else ('UPI' if sp_u > 0 else 'CASH')
+                        ref_lbl = sp.PaymentNo or sp.ReferenceNumber or f"TREC-{sp.PaymentId}"
+                        cust_lbl = sp.PartyLedger.LedgerName if sp.PartyLedger else "Customer"
+                        sr_rows.append([
+                            Paragraph(str(sl_i), cell_center),
+                            Paragraph(f"<b>{ref_lbl}</b><br/><font size=7 color='#16A34A'>Receipt</font>", cell_norm),
+                            Paragraph(cust_lbl, cell_norm),
+                            Paragraph(mode_lbl, cell_center),
+                            Paragraph(f"Rs. {sp_amt:,.2f}", cell_right),
+                            Paragraph(f"<font color='#16A34A'><b>Rs. {sp_amt:,.2f} (PAID)</b></font>", cell_right),
+                        ])
+
+                    pdf_gross_coll = pdf_cash_coll + pdf_bank_coll
+                    sr_rows.append([
+                        Paragraph("", cell_center),
+                        Paragraph("<b>TOTALS</b>", cell_bold),
+                        Paragraph(f"<font size=7.5>Cash: Rs. {pdf_cash_coll:,.2f} | Bank: Rs. {pdf_bank_coll:,.2f}</font>", cell_norm),
+                        Paragraph("", cell_center),
+                        Paragraph(f"<b>Rs. {pdf_gross_billed:,.2f}</b>", cell_right_bold),
+                        Paragraph(f"<b>Rs. {pdf_gross_coll:,.2f}</b><br/><font size=7 color='#DC2626'>Credit: Rs. {pdf_credit_tot:,.2f}</font>", cell_right_bold),
+                    ])
+
+                    sr_table = Table(sr_rows, colWidths=sr_widths, repeatRows=1)
+                    sr_style = [
+                        ('BACKGROUND', (0, 0), (-1, 0), PRIMARY_COLOR),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('BOX', (0, 0), (-1, -1), 0.75, BORDER_COLOR),
+                        ('INNERGRID', (0, 0), (-1, -1), 0.4, BORDER_COLOR),
+                        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+                        ('BACKGROUND', (0, -1), (-1, -1), LIGHT_BG),
+                    ]
+                    for r in range(1, len(sr_rows) - 1):
+                        sr_style.append(('BACKGROUND', (0, r), (-1, r), LIGHT_BG if r % 2 == 1 else colors.white))
+                    sr_table.setStyle(TableStyle(sr_style))
+                    story.append(sr_table)
+                    story.append(Spacer(1, 8))
+
+                # Travel / Trip Expenses Table
+                pdf_cash_exp = 0.0
+                pdf_bank_exp = 0.0
+                if pdf_expenses:
+                    sec_exp_style = ParagraphStyle('RnExpT', fontName=FONT_BOLD, fontSize=9, leading=12, textColor=PRIMARY_COLOR, spaceBefore=2, spaceAfter=3)
+                    story.append(Paragraph("<b>TRAVEL &amp; TRIP EXPENSES</b>", sec_exp_style))
+                    ex_widths = [26, 130, 229, 60, 100]
+                    ex_rows = [[
+                        Paragraph("Sl", th_style),
+                        Paragraph("Category", ParagraphStyle('ExThL', parent=th_style, alignment=0)),
+                        Paragraph("Notes / Details", ParagraphStyle('ExThN', parent=th_style, alignment=0)),
+                        Paragraph("Mode", th_style),
+                        Paragraph("Amount", ParagraphStyle('ExThR', parent=th_style, alignment=2)),
+                    ]]
+                    for ei, te in enumerate(pdf_expenses, 1):
+                        e_amt = float(te.Amount or 0)
+                        e_pm = (getattr(te, 'PaymentMode', 'Cash') or 'Cash').upper()
+                        if 'UPI' in e_pm or 'BANK' in e_pm or 'ONLINE' in e_pm:
+                            pdf_bank_exp += e_amt
+                        else:
+                            pdf_cash_exp += e_amt
+                        ex_rows.append([
+                            Paragraph(str(ei), cell_center),
+                            Paragraph(f"<b>{te.Category or 'Expense'}</b>", cell_norm),
+                            Paragraph(te.Notes or '-', cell_norm),
+                            Paragraph(e_pm, cell_center),
+                            Paragraph(f"Rs. {e_amt:,.2f}", cell_right),
+                        ])
+                    tot_exp = pdf_cash_exp + pdf_bank_exp
+                    ex_rows.append([
+                        Paragraph("", cell_center),
+                        Paragraph("<b>TOTAL EXPENSES</b>", cell_bold),
+                        Paragraph("", cell_norm),
+                        Paragraph("", cell_center),
+                        Paragraph(f"<b>Rs. {tot_exp:,.2f}</b>", cell_right_bold),
+                    ])
+                    ex_table = Table(ex_rows, colWidths=ex_widths, repeatRows=1)
+                    ex_table.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, 0), PRIMARY_COLOR),
+                        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                        ('BOX', (0, 0), (-1, -1), 0.75, BORDER_COLOR),
+                        ('INNERGRID', (0, 0), (-1, -1), 0.4, BORDER_COLOR),
+                        ('TOPPADDING', (0, 0), (-1, -1), 3.5),
+                        ('BOTTOMPADDING', (0, 0), (-1, -1), 3.5),
+                        ('BACKGROUND', (0, -1), (-1, -1), LIGHT_BG),
+                    ]))
+                    story.append(ex_table)
+                    story.append(Spacer(1, 6))
+
+                # Compact Net Settlement Summary Bar
+                if pdf_sales or standalone_pmts_pdf or pdf_expenses:
+                    pdf_gross_coll = pdf_cash_coll + pdf_bank_coll
+                    pdf_tot_exp = pdf_cash_exp + pdf_bank_exp
+                    net_cash_hand = pdf_cash_coll - pdf_cash_exp
+                    net_bank_hand = pdf_bank_coll - pdf_bank_exp
+                    net_settle = pdf_gross_coll - pdf_tot_exp
+                    sum_data = [[
+                        Paragraph(f"<b>GROSS COLLECTION</b><br/>Rs. {pdf_gross_coll:,.2f}<br/><font size=7 color='#64748B'>Cash: Rs. {pdf_cash_coll:,.2f} | Bank: Rs. {pdf_bank_coll:,.2f}</font>", cell_norm),
+                        Paragraph(f"<b>LESS: EXPENSES</b><br/>Rs. {pdf_tot_exp:,.2f}<br/><font size=7 color='#64748B'>Cash: Rs. {pdf_cash_exp:,.2f} | Bank: Rs. {pdf_bank_exp:,.2f}</font>", cell_norm),
+                        Paragraph(f"<b>NET HANDOVER</b><br/><font color='#800020'><b>Rs. {net_settle:,.2f}</b></font><br/><font size=7 color='#800020'>Cash: Rs. {net_cash_hand:,.2f} | Bank: Rs. {net_bank_hand:,.2f}</font>", cell_norm),
+                    ]]
+                    sum_table = Table(sum_data, colWidths=[185, 175, 185])
+                    sum_table.setStyle(TableStyle([
+                        ('BACKGROUND', (0, 0), (-1, -1), LIGHT_BG),
+                        ('BOX', (0, 0), (-1, -1), 0.75, PRIMARY_COLOR),
+                        ('INNERGRID', (0, 0), (-1, -1), 0.5, BORDER_COLOR),
+                        ('PADDING', (0, 0), (-1, -1), 5),
+                    ]))
+                    story.append(sum_table)
+                    story.append(Spacer(1, 8))
+        except Exception:
+            pass
+
     # Notes & Remarks
     notes_box = [
         [
