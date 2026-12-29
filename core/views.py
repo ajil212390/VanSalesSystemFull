@@ -7619,7 +7619,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
         if not customer:
             return Response({
                 'success': False,
-                'message': 'Please select a registered customer from the list. Direct / Walk-in customer sales are not allowed.'
+                'message': 'Please select a registered customer from the list.'
             }, status=status.HTTP_400_BAD_REQUEST)
         customer_name = customer.LedgerName
 
