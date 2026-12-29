@@ -7617,9 +7617,11 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
 
         customer = Ledger.objects.filter(LedgerId=customer_ledger_id).first() if customer_ledger_id else None
         if not customer:
-            customer = get_or_create_walkin_customer_ledger(company_id)
-        typed_customer_name = str(data.get('customer_name') or '').strip()
-        customer_name = typed_customer_name if (typed_customer_name and not customer_ledger_id) else (customer.LedgerName if customer else 'Walk-in Customer')
+            return Response({
+                'success': False,
+                'message': 'Please select a registered customer from the list. Direct / Walk-in customer sales are not allowed.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        customer_name = customer.LedgerName
 
         # If transaction is purely a money collection on route (no cylinder delivery and no empty return):
         # Record purely as a Temporary Route Receipt (Payment), not a Sales invoice!
