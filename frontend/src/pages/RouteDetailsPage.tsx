@@ -1077,33 +1077,35 @@ export const RouteDetailsPage: React.FC = () => {
                           {fmtTime(sale.time || sale.created_at)}
                         </Text>
                       </Table.Td>
-                      <Table.Td>
-                        <Group gap={6} wrap="nowrap" align="center">
-                          <Text size="sm" fw={700} ff="monospace" style={{ color: '#800020' }}>
-                            {billNo}
-                          </Text>
-                          {isReceipt && (
-                            <Badge
-                              size="xs"
-                              variant="light"
-                              styles={{
-                                root: {
-                                  backgroundColor: '#fdf2f4',
-                                  color: '#800020',
-                                  fontWeight: 800,
-                                  fontSize: 9,
-                                  letterSpacing: '0.4px',
-                                  height: 18,
-                                  paddingLeft: 6,
-                                  paddingRight: 6,
-                                  borderRadius: 4,
-                                  border: '1px solid #f5c2cb',
-                                },
-                              }}
-                            >
-                              RECEIPT
-                            </Badge>
-                          )}
+                      <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                        <Stack gap={4} align="flex-start">
+                          <Group gap={6} wrap="nowrap" align="center">
+                            <Text size="sm" fw={700} ff="monospace" style={{ color: '#800020', whiteSpace: 'nowrap' }}>
+                              {billNo}
+                            </Text>
+                            {isReceipt && (
+                              <Badge
+                                size="xs"
+                                variant="light"
+                                styles={{
+                                  root: {
+                                    backgroundColor: '#fdf2f4',
+                                    color: '#800020',
+                                    fontWeight: 800,
+                                    fontSize: 9,
+                                    letterSpacing: '0.4px',
+                                    height: 18,
+                                    paddingLeft: 6,
+                                    paddingRight: 6,
+                                    borderRadius: 4,
+                                    border: '1px solid #f5c2cb',
+                                  },
+                                }}
+                              >
+                                RECEIPT
+                              </Badge>
+                            )}
+                          </Group>
                           {(sale.is_edited || sale.IsEdited || (sale.edit_history && sale.edit_history.length > 0)) && (
                             <Tooltip
                               label="Click to inspect invoice revision history"
@@ -1148,7 +1150,7 @@ export const RouteDetailsPage: React.FC = () => {
                               </Badge>
                             </Tooltip>
                           )}
-                        </Group>
+                        </Stack>
                       </Table.Td>
                       <Table.Td>
                         <Text size="sm" fw={600} style={{ color: '#0f172a' }}>
