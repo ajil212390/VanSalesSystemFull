@@ -417,19 +417,19 @@ def generate_tax_invoice_pdf(sale):
     story.append(Spacer(1, 10))
 
     # -------------------------------------------------------------
-    # 3. ITEMS TABLE: Sl no. | Particular | HSN | Qty | Rate | Amount | Inc. Tax
+    # 3. ITEMS TABLE: Sl no. | Particular | HSN | Qty | Inc. Tax | Rate | Amount
     # -------------------------------------------------------------
     # Widths sum to exactly 545 pt
-    col_widths = [28, 177, 56, 48, 72, 82, 82]
+    col_widths = [28, 177, 56, 48, 82, 72, 82]
 
     th_cells = [
         Paragraph("Sl no.", th_style),
         Paragraph("Particular", ParagraphStyle('ThLeft', parent=th_style, alignment=0)),
         Paragraph("HSN/SAC", th_style),
         Paragraph("Qty", th_style),
-        Paragraph("Rate (Rs.)", ParagraphStyle('ThR1', parent=th_style, alignment=2)),
-        Paragraph("Amount (Rs.)", ParagraphStyle('ThR2', parent=th_style, alignment=2)),
-        Paragraph("Inc. Tax (Rs.)", ParagraphStyle('ThR3', parent=th_style, alignment=2)),
+        Paragraph("Inc. Tax (Rs.)", ParagraphStyle('ThR1', parent=th_style, alignment=2)),
+        Paragraph("Rate (Rs.)", ParagraphStyle('ThR2', parent=th_style, alignment=2)),
+        Paragraph("Amount (Rs.)", ParagraphStyle('ThR3', parent=th_style, alignment=2)),
     ]
 
     table_rows = [th_cells]
@@ -474,8 +474,8 @@ def generate_tax_invoice_pdf(sale):
                 Paragraph(f"<b>{line.ProductName} (Empty Cylinder Return)</b>", cell_bold),
                 Paragraph(hsn, ParagraphStyle('C2', parent=cell_muted, alignment=1)),
                 Paragraph(f"{int(eqty)} NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
-                Paragraph("0.00", cell_right),
                 Paragraph("0.00", cell_right_bold),
+                Paragraph("0.00", cell_right),
                 Paragraph("0.00", cell_right_bold),
             ])
         if len(table_rows) == 1:
@@ -494,8 +494,8 @@ def generate_tax_invoice_pdf(sale):
             Paragraph("<b>Payment on Account / Customer Outstanding Settlement</b>", cell_bold),
             Paragraph("997159", ParagraphStyle('C2', parent=cell_muted, alignment=1)),
             Paragraph("1 NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
-            Paragraph(f"{paid_amt:.2f}", cell_right),
             Paragraph(f"{paid_amt:.2f}", cell_right_bold),
+            Paragraph(f"{paid_amt:.2f}", cell_right),
             Paragraph(f"{paid_amt:.2f}", cell_right_bold),
         ])
         total_taxable_sum = paid_amt
@@ -539,9 +539,9 @@ def generate_tax_invoice_pdf(sale):
             Paragraph("Commercial / Domestic Gas Cylinder", cell_bold),
             Paragraph("271109", cell_muted),
             Paragraph(f"{int(synth_qty)} NOS", cell_norm),
+            Paragraph(f"{gross_val:.2f}", cell_right_bold),
             Paragraph(f"{unit_taxable_synth:.2f}", cell_right),
             Paragraph(f"{taxable_val:.2f}", cell_right_bold),
-            Paragraph(f"{gross_val:.2f}", cell_right_bold),
         ])
         total_taxable_sum += taxable_val
         total_cgst_sum += cgst_val
@@ -638,9 +638,9 @@ def generate_tax_invoice_pdf(sale):
                 Paragraph(f"<b>{line.ProductName}</b>", cell_bold),
                 Paragraph(hsn, ParagraphStyle('C2', parent=cell_muted, alignment=1)),
                 Paragraph(f"{int(qty)} NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
+                Paragraph(f"{gross_total:.2f}", cell_right_bold),
                 Paragraph(f"{unit_taxable_rate:.2f}", cell_right),
                 Paragraph(f"{taxable_amount:.2f}", cell_right_bold),
-                Paragraph(f"{gross_total:.2f}", cell_right_bold),
             ])
 
     # Group delivered products by GST rate for the sketch GST summary table
