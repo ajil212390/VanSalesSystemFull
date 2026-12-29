@@ -7616,7 +7616,10 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         customer = Ledger.objects.filter(LedgerId=customer_ledger_id).first() if customer_ledger_id else None
-        customer_name = customer.LedgerName if customer else str(data.get('customer_name', 'Direct Customer'))
+        if not customer:
+            customer = get_or_create_walkin_customer_ledger(company_id)
+        typed_customer_name = str(data.get('customer_name') or '').strip()
+        customer_name = typed_customer_name if (typed_customer_name and not customer_ledger_id) else (customer.LedgerName if customer else 'Walk-in Customer')
 
         # If transaction is purely a money collection on route (no cylinder delivery and no empty return):
         # Record purely as a Temporary Route Receipt (Payment), not a Sales invoice!
@@ -12392,6 +12395,49 @@ def rollback_sale_advance_adjustments(sale):
     adjustments.delete()
 
 
+def get_or_create_walkin_customer_ledger(company_id=1):
+    """
+    Returns a dedicated 'Walk-in Customer' ledger under Sundry Debtors for
+    direct/ad-hoc walk-in sales so they never post onto an unrelated real customer.
+    """
+    walkin = (
+        Ledger.objects.filter(
+            CompanyId=company_id,
+            LedgerName__iexact='Walk-in Customer'
+        ).first()
+        or Ledger.objects.filter(
+            CompanyId=company_id,
+            LedgerName__iexact='Walk-in / Direct Customer'
+        ).first()
+        or Ledger.objects.filter(
+            CompanyId=company_id,
+            LedgerName__iexact='Direct Customer'
+        ).first()
+    )
+    if walkin:
+        return walkin
+
+    debtor_group = (
+        Group.objects.filter(GroupId=21).first()
+        or Group.objects.filter(GroupName__icontains='Sundry Debtors').first()
+        or Group.objects.filter(GroupName__icontains='debtor').first()
+    )
+    if not debtor_group:
+        return (
+            Ledger.objects.filter(CompanyId=company_id, LedgerName__icontains='Cash').first()
+            or Ledger.objects.filter(CompanyId=company_id).first()
+        )
+
+    safe_sync_sequence('Ledger', 'LedgerId')
+    return Ledger.objects.create(
+        CompanyId=company_id,
+        LedgerName='Walk-in Customer',
+        Group=debtor_group,
+        OpeningBalance=Decimal('0.00'),
+        OpeningBalanceType='DR',
+    )
+
+
 def post_sale_voucher(sale, company_id=1, sync_balances=True):
     """
     Creates or updates the double-entry accounting vouchers for an approved sale:
@@ -12457,15 +12503,10 @@ def post_sale_voucher(sale, company_id=1, sync_balances=True):
         c_at = getattr(sale, 'CreatedAt', None)
         sale_date = c_at.date() if isinstance(c_at, datetime) else date.today()
 
-    # Resolve Ledgers safely
+    # Resolve Ledgers safely (route walk-in/direct sales to dedicated 'Walk-in Customer' ledger)
     customer = sale.CustomerLedger
     if not customer:
-        customer = (
-            Ledger.objects.filter(CompanyId=company_id, Group_id=21).first() or
-            Ledger.objects.filter(CompanyId=company_id, Group__GroupName__icontains='debtor').first() or
-            Ledger.objects.filter(CompanyId=company_id, LedgerName__icontains='Cash').first() or
-            Ledger.objects.filter(CompanyId=company_id).first()
-        )
+        customer = get_or_create_walkin_customer_ledger(company_id)
 
     pm = (sale.PaymentMethod or 'CASH').upper()
     cash_led = (
