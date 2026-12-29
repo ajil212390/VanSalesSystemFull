@@ -1627,9 +1627,9 @@ export const EndAllocationsPage: React.FC = () => {
 
                           return (
                             <Table.Tr key={sale.SalesId}>
-                              <Table.Td>
+                              <Table.Td style={{ whiteSpace: 'nowrap' }}>
                                 <Group gap={6} wrap="nowrap" align="center">
-                                  <Text fw={700} size="xs" c="#0f172a" ff="monospace">
+                                  <Text fw={700} size="xs" c="#0f172a" ff="monospace" style={{ whiteSpace: 'nowrap' }}>
                                     {inv}
                                   </Text>
                                   {isEmtrtn && (
@@ -1671,7 +1671,9 @@ export const EndAllocationsPage: React.FC = () => {
                                       RECEIPT
                                     </Badge>
                                   )}
-                                  {hasEdits && (
+                                </Group>
+                                {hasEdits && (
+                                  <Box mt={3}>
                                     <Tooltip label="Click to inspect invoice revision history" withArrow position="top">
                                       <Badge
                                         size="xs"
@@ -1710,8 +1712,8 @@ export const EndAllocationsPage: React.FC = () => {
                                         <IconArrowUpRight size={10} stroke={2.8} />
                                       </Badge>
                                     </Tooltip>
-                                  )}
-                                </Group>
+                                  </Box>
+                                )}
                                 {(sale as any).ReceiptNo && (
                                   <Group gap={4} mt={3} wrap="nowrap" align="center">
                                     <IconReceipt size={12} color={(sale as any).ReceiptStatus === 'APPROVED' ? '#047857' : '#d97706'} />

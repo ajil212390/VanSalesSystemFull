@@ -1145,7 +1145,7 @@ export const SalesListPage: React.FC = () => {
                       onClick={() => setViewingSale(sale)}
                       style={{ cursor: 'pointer' }}
                     >
-                      <Table.Td style={{ width: 140, minWidth: 130, paddingRight: '8px' }}>
+                      <Table.Td style={{ width: 155, minWidth: 140, paddingRight: '8px', whiteSpace: 'nowrap' }}>
                         <Group gap={6} align="center" wrap="nowrap">
                           <Text fw={700} size="sm" ff="monospace" style={{ color: '#800020', whiteSpace: 'nowrap' }}>
                             {sale.InvoiceNo || sale.SalesNo || `#${sale.SalesId}`}
@@ -1202,7 +1202,9 @@ export const SalesListPage: React.FC = () => {
                               PACKAGE
                             </Badge>
                           )}
-                          {(sale.IsEdited || sale.is_edited || (sale.edit_history && sale.edit_history.length > 0)) && (
+                        </Group>
+                        {(sale.IsEdited || sale.is_edited || (sale.edit_history && sale.edit_history.length > 0)) && (
+                          <Box mt={3}>
                             <Tooltip
                               label="Click to inspect invoice revision history"
                               withArrow
@@ -1245,9 +1247,9 @@ export const SalesListPage: React.FC = () => {
                                 <IconArrowUpRight size={10} stroke={2.8} />
                               </Badge>
                             </Tooltip>
-                          )}
-                        </Group>
-                        <Text size="xs" c="dimmed">
+                          </Box>
+                        )}
+                        <Text size="xs" c="dimmed" mt={2}>
                           {formatDateDDMMYY(sale.SalesDate)}
                         </Text>
                       </Table.Td>
