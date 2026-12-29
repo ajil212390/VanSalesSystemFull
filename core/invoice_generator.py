@@ -417,10 +417,10 @@ def generate_tax_invoice_pdf(sale):
     story.append(Spacer(1, 10))
 
     # -------------------------------------------------------------
-    # 3. ITEMS TABLE: Sl no. | Particular | HSN | Qty | Rate | Amount
+    # 3. ITEMS TABLE: Sl no. | Particular | HSN | Qty | Rate | Amount | Inc. Tax
     # -------------------------------------------------------------
     # Widths sum to exactly 545 pt
-    col_widths = [32, 215, 68, 55, 85, 90]
+    col_widths = [28, 177, 56, 48, 72, 82, 82]
 
     th_cells = [
         Paragraph("Sl no.", th_style),
@@ -429,6 +429,7 @@ def generate_tax_invoice_pdf(sale):
         Paragraph("Qty", th_style),
         Paragraph("Rate (Rs.)", ParagraphStyle('ThR1', parent=th_style, alignment=2)),
         Paragraph("Amount (Rs.)", ParagraphStyle('ThR2', parent=th_style, alignment=2)),
+        Paragraph("Inc. Tax (Rs.)", ParagraphStyle('ThR3', parent=th_style, alignment=2)),
     ]
 
     table_rows = [th_cells]
@@ -475,6 +476,7 @@ def generate_tax_invoice_pdf(sale):
                 Paragraph(f"{int(eqty)} NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
                 Paragraph("0.00", cell_right),
                 Paragraph("0.00", cell_right_bold),
+                Paragraph("0.00", cell_right_bold),
             ])
         if len(table_rows) == 1:
             table_rows.append([
@@ -484,6 +486,7 @@ def generate_tax_invoice_pdf(sale):
                 Paragraph(f"{int(sale.TotalEmptyQty or 1)} NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
                 Paragraph("0.00", cell_right),
                 Paragraph("0.00", cell_right_bold),
+                Paragraph("0.00", cell_right_bold),
             ])
     elif is_money_receipt:
         table_rows.append([
@@ -492,6 +495,7 @@ def generate_tax_invoice_pdf(sale):
             Paragraph("997159", ParagraphStyle('C2', parent=cell_muted, alignment=1)),
             Paragraph("1 NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
             Paragraph(f"{paid_amt:.2f}", cell_right),
+            Paragraph(f"{paid_amt:.2f}", cell_right_bold),
             Paragraph(f"{paid_amt:.2f}", cell_right_bold),
         ])
         total_taxable_sum = paid_amt
@@ -507,6 +511,7 @@ def generate_tax_invoice_pdf(sale):
                     Paragraph(hsn, ParagraphStyle('C2', parent=cell_muted, alignment=1)),
                     Paragraph(f"{int(line.EmptyQuantity)} NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
                     Paragraph("0.00", cell_right),
+                    Paragraph("0.00", cell_right_bold),
                     Paragraph("0.00", cell_right_bold),
                 ])
                 line_idx += 1
@@ -536,6 +541,7 @@ def generate_tax_invoice_pdf(sale):
             Paragraph(f"{int(synth_qty)} NOS", cell_norm),
             Paragraph(f"{unit_taxable_synth:.2f}", cell_right),
             Paragraph(f"{taxable_val:.2f}", cell_right_bold),
+            Paragraph(f"{gross_val:.2f}", cell_right_bold),
         ])
         total_taxable_sum += taxable_val
         total_cgst_sum += cgst_val
@@ -634,6 +640,7 @@ def generate_tax_invoice_pdf(sale):
                 Paragraph(f"{int(qty)} NOS", ParagraphStyle('C3', parent=cell_norm, alignment=1)),
                 Paragraph(f"{unit_taxable_rate:.2f}", cell_right),
                 Paragraph(f"{taxable_amount:.2f}", cell_right_bold),
+                Paragraph(f"{gross_total:.2f}", cell_right_bold),
             ])
 
     # Group delivered products by GST rate for the sketch GST summary table
@@ -670,6 +677,7 @@ def generate_tax_invoice_pdf(sale):
         for empty_idx in range(current_product_count + 1, min_product_rows + 1):
             table_rows.append([
                 Paragraph(f"<font color='#CBD5E1'>{empty_idx}</font>", ParagraphStyle('C1E', parent=cell_muted, alignment=1)),
+                Paragraph("&nbsp;", cell_norm),
                 Paragraph("&nbsp;", cell_norm),
                 Paragraph("&nbsp;", cell_norm),
                 Paragraph("&nbsp;", cell_norm),
