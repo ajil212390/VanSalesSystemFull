@@ -485,8 +485,14 @@ export const CollectionsPage: React.FC = () => {
         const raw = c.raw || {};
         const cVal = Number(raw.cash_amount ?? 0);
         const uVal = Number(raw.upi_amount ?? raw.bank_amount ?? 0);
-        existing.cashAmount += cVal;
-        existing.digitalAmount += uVal;
+        if (cVal > 0 || uVal > 0) {
+          const splitTot = cVal + uVal;
+          const scale = splitTot > 0 ? c.amount / splitTot : 1;
+          existing.cashAmount += cVal * scale;
+          existing.digitalAmount += uVal * scale;
+        } else {
+          existing.cashAmount += c.amount;
+        }
       } else if (pm.includes('CASH')) {
         existing.cashAmount += c.amount;
       } else {
@@ -584,12 +590,11 @@ export const CollectionsPage: React.FC = () => {
           const notes = String(c.notes || '');
           const cM = /Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)/i.exec(notes);
           const uM = /UPI:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)/i.exec(notes);
-          const cashSplit = cM ? Number(cM[1].replace(/,/g, '')) : amt / 2;
-          const upiSplit = uM ? Number(uM[1].replace(/,/g, '')) : amt - cashSplit;
+          const cashSplit = cM ? Number(cM[1].replace(/,/g, '')) : amt;
+          const upiSplit = uM ? Number(uM[1].replace(/,/g, '')) : 0;
           const splitTot = cashSplit + upiSplit;
-          const scale = splitTot > 0 ? amt / splitTot : 1;
-          const finalCVal = cashSplit * scale;
-          const finalUVal = upiSplit * scale;
+          const finalCVal = splitTot > 0 ? cashSplit * (amt / splitTot) : amt;
+          const finalUVal = splitTot > 0 ? upiSplit * (amt / splitTot) : 0;
           cashAmt += finalCVal;
           digitalAmt += finalUVal;
           if (finalCVal > 0) cashCount++;
@@ -716,12 +721,11 @@ export const CollectionsPage: React.FC = () => {
             const notes = String(c.notes || '');
             const cM = /Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)/i.exec(notes);
             const uM = /UPI:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)/i.exec(notes);
-            const cashSplit = cM ? Number(cM[1].replace(/,/g, '')) : amt / 2;
-            const upiSplit = uM ? Number(uM[1].replace(/,/g, '')) : amt - cashSplit;
+            const cashSplit = cM ? Number(cM[1].replace(/,/g, '')) : amt;
+            const upiSplit = uM ? Number(uM[1].replace(/,/g, '')) : 0;
             const splitTot = cashSplit + upiSplit;
-            const scale = splitTot > 0 ? amt / splitTot : 1;
-            filteredCashAmt += cashSplit * scale;
-            filteredDigitalAmt += upiSplit * scale;
+            filteredCashAmt += splitTot > 0 ? cashSplit * (amt / splitTot) : amt;
+            filteredDigitalAmt += splitTot > 0 ? upiSplit * (amt / splitTot) : 0;
           }
         } else if (pMode.includes('CASH')) {
           filteredCashAmt += amt;

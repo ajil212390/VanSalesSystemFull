@@ -305,7 +305,12 @@ def generate_tax_invoice_pdf(sale):
 
     rev_display = ""
     if getattr(sale, 'IsEdited', False):
-        rev_dt = sale.EditedAt.strftime('%d/%m/%Y %I:%M %p') if getattr(sale, 'EditedAt', None) else ''
+        if getattr(sale, 'EditedAt', None):
+            from django.utils import timezone as dj_tz
+            edited_local = dj_tz.localtime(sale.EditedAt) if dj_tz.is_aware(sale.EditedAt) else sale.EditedAt
+            rev_dt = edited_local.strftime('%d/%m/%Y %I:%M %p')
+        else:
+            rev_dt = ''
         rev_by = getattr(sale, 'EditedBy', '') or 'Driver/Admin'
         rev_display = f"<font color='#B91C1C'><b>[REVISED INVOICE]</b></font><br/>"
         if rev_dt:
@@ -420,7 +425,7 @@ def generate_tax_invoice_pdf(sale):
     # 3. ITEMS TABLE: Sl no. | Particular | HSN | Qty | Inc. Tax | Rate | Amount
     # -------------------------------------------------------------
     # Widths sum to exactly 545 pt
-    col_widths = [28, 177, 56, 48, 82, 72, 82]
+    col_widths = [34, 173, 56, 48, 80, 72, 82]
 
     th_cells = [
         Paragraph("Sl no.", th_style),
