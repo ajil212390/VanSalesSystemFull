@@ -180,6 +180,30 @@ const formatShortProductName = (name?: string) => {
   return name.trim();
 };
 
+const isServiceLineName = (name?: string | null): boolean => {
+  const rawName = String(name || '').toLowerCase();
+  return (
+    rawName.includes('connection charge') ||
+    rawName.includes('connection fee') ||
+    rawName.includes('fitting') ||
+    rawName.includes('installation') ||
+    rawName.includes('labor') ||
+    rawName.includes('labour')
+  );
+};
+
+const getPhysicalLineQtyTotal = (
+  lines: SalesLineItem[] | undefined,
+  field: 'quantity' | 'empty_quantity',
+  fallback: number
+): number => {
+  if (!lines || lines.length === 0) return fallback;
+  return lines.reduce((sum, ln) => {
+    if (isServiceLineName(ln.product_name)) return sum;
+    return sum + Number(ln[field] || 0);
+  }, 0);
+};
+
 const getLineBreakdownItems = (
   lines: SalesLineItem[] | undefined,
   field: 'quantity' | 'empty_quantity'
@@ -189,17 +213,7 @@ const getLineBreakdownItems = (
   for (const ln of lines) {
     const qty = Number(ln[field] || 0);
     if (qty <= 0) continue;
-    const rawName = String(ln.product_name || '').toLowerCase();
-    if (
-      rawName.includes('connection charge') ||
-      rawName.includes('connection fee') ||
-      rawName.includes('fitting') ||
-      rawName.includes('installation') ||
-      rawName.includes('labor') ||
-      rawName.includes('labour')
-    ) {
-      continue;
-    }
+    if (isServiceLineName(ln.product_name)) continue;
     const label = formatShortProductName(ln.product_name) || 'Item';
     grouped.set(label, (grouped.get(label) || 0) + qty);
   }
@@ -1171,14 +1185,14 @@ export const RouteDetailsPage: React.FC = () => {
                       <Table.Td style={{ minWidth: 165 }}>
                         {renderQtyBreakdownCell(
                           isReceipt,
-                          deliveredQty,
+                          getPhysicalLineQtyTotal(sale.lines, 'quantity', deliveredQty),
                           getLineBreakdownItems(sale.lines, 'quantity')
                         )}
                       </Table.Td>
                       <Table.Td style={{ minWidth: 165 }}>
                         {renderQtyBreakdownCell(
                           isReceipt,
-                          emptyReturned,
+                          getPhysicalLineQtyTotal(sale.lines, 'empty_quantity', emptyReturned),
                           getLineBreakdownItems(sale.lines, 'empty_quantity')
                         )}
                       </Table.Td>

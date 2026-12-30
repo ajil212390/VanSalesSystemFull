@@ -691,7 +691,20 @@ export const EndAllocationsPage: React.FC = () => {
     };
   }, [isEditMode, adjustedCash, adjustedBank, adjustedExpenses, rawModalAmounts]);
 
-  const modalLines = selectedItem?.lines || [];
+  const modalLines = useMemo(() => {
+    const raw = selectedItem?.lines || [];
+    return raw.filter((l) => {
+      const pn = String(l.product_name || '').toLowerCase();
+      return !(
+        pn.includes('connection charge') ||
+        pn.includes('connection fee') ||
+        pn.includes('fitting') ||
+        pn.includes('installation') ||
+        pn.includes('labor') ||
+        pn.includes('labour')
+      );
+    });
+  }, [selectedItem]);
   const modalTotalFilled = useMemo(() => {
     if (isEditMode) {
       return Object.values(adjustedLines).reduce((acc, l) => acc + (Number(l.filled_qty) || 0), 0);
