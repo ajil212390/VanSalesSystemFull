@@ -111,28 +111,20 @@ class _AddDeliveryScreenState extends State<AddDeliveryScreen> {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return;
 
-    // Check if matching customer exists in state
+    // Only allow selecting registered customers from the list
     final existing = state.customers.where(
       (c) => c.name.toLowerCase() == trimmed.toLowerCase(),
     );
 
-    if (existing.isNotEmpty) {
+    if (existing.isNotEmpty && (existing.first.ledgerId ?? 0) > 0) {
       state.selectCustomer(existing.first);
+      setState(() {
+        _searchQuery = '';
+        _searchController.clear();
+      });
     } else {
-      // Create and select ad-hoc customer with clean fields
-      final newCustomer = Customer(
-        name: trimmed,
-        phone: '',
-        address: '',
-        type: 'Regular',
-      );
-      state.selectCustomer(newCustomer);
+      AppToast.warning(context, 'Please select a registered customer from the list.');
     }
-
-    setState(() {
-      _searchQuery = '';
-      _searchController.clear();
-    });
   }
 
   @override
@@ -2372,8 +2364,8 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
   }
 
   Future<void> _submitPackageDelivery() async {
-    if (_selectedCustomer == null) {
-      AppToast.warning(context, 'Please select or add a customer');
+    if (_selectedCustomer == null || (_selectedCustomer!.ledgerId ?? 0) <= 0) {
+      AppToast.warning(context, 'Please select a registered customer from the list.');
       return;
     }
     if (_selectedPackage == null) {
@@ -3071,38 +3063,25 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
                               ),
                             ),
                           )),
-                  if (_searchCustController.text.trim().isNotEmpty)
-                    InkWell(
-                      onTap: () {
-                        setState(() {
-                          _selectedCustomer = Customer(
-                            name: _searchCustController.text.trim(),
-                            phone: '',
-                            address: '',
-                            type: 'Direct',
-                          );
-                          _searchCustController.clear();
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        color: const Color(0xFFFDF2F4),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.person_add_alt_1_rounded, size: 16, color: Color(0xFF800020)),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Add "${_searchCustController.text.trim()}" as Direct Customer',
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF800020),
-                                ),
+                  if (_searchCustController.text.trim().isNotEmpty && filteredCustomers.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      color: const Color(0xFFFDF2F4),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFF800020)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'No registered customer found. Please add them in the web app first.',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF800020),
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                 ],

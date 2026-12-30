@@ -462,9 +462,10 @@ def generate_tax_invoice_pdf(sale):
     total_sgst_sum = Decimal('0.00')
     total_igst_sum = Decimal('0.00')
     total_gross_sum = Decimal('0.00')
+    connection_charge_sum = Decimal('0.00')
     delivered_tax_items = []
 
-    lines = sale.lines.select_related('Product', 'Unit').all()
+    lines = sale.lines.select_related('Product', 'Product__Category', 'Unit').all()
     is_intra_customer = (not customer or not customer.StateId or customer.StateId in [12, 32])
 
     if is_empty_return:
@@ -578,6 +579,22 @@ def generate_tax_invoice_pdf(sale):
             qty = Decimal(str(line.Quantity or 0))
             if qty == 0 and line.EmptyQuantity > 0:
                 continue
+
+            # Keep Connection Charge / service fee separate from the 10-row GST product table (0% GST)
+            cat_name_l = prod.Category.CategoryName.lower() if (prod and prod.Category and prod.Category.CategoryName) else ''
+            prod_name_l = (line.ProductName or (prod.ProductName if prod else '') or '').lower()
+            is_conn_charge_line = any(
+                k in prod_name_l for k in ('connection charge', 'connection fee', 'fitting', 'installation', 'labor', 'labour')
+            ) or ('service' in cat_name_l)
+            if is_conn_charge_line:
+                cc_amt = Decimal(str(line.Total or 0))
+                if cc_amt <= Decimal('0.00') and qty > Decimal('0.00'):
+                    cc_amt = (qty * Decimal(str(line.SalesPrice or (prod.SalesPrice if prod else 0) or 0))).quantize(Decimal('0.01'))
+                if cc_amt > Decimal('0.00'):
+                    connection_charge_sum += cc_amt
+                    total_gross_sum += cc_amt
+                continue
+
             row_no += 1
 
             # Fetch the actual sales amount added in the products (falling back to customer special rate, then product rate)
@@ -708,6 +725,25 @@ def generate_tax_invoice_pdf(sale):
 
     items_table.setStyle(TableStyle(t_style))
     story.append(items_table)
+    if connection_charge_sum > Decimal('0.00'):
+        conn_row_table = Table(
+            [[
+                Paragraph("<b>Connection Charge</b> <font size='7' color='#64748B'>(No GST)</font>", cell_bold),
+                Paragraph(f"<b>Rs. {connection_charge_sum:,.2f}</b>", cell_right_bold),
+            ]],
+            colWidths=[395, 150],
+        )
+        conn_row_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FDF2F4')),
+            ('BOX', (0, 0), (-1, -1), 1, BORDER_COLOR),
+            ('LINEABOVE', (0, 0), (-1, 0), 0.75, PRIMARY_COLOR),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        story.append(conn_row_table)
     story.append(Spacer(1, 5))
 
     total_gst_sum = total_cgst_sum + total_sgst_sum + total_igst_sum
@@ -1241,15 +1277,22 @@ def generate_tax_invoice_pdf(sale):
             [Paragraph("<b>NET AMOUNT CALCULATION</b>", section_title), Paragraph("", cell_norm)],
             [Paragraph("Gross Amount (Taxable) :", cell_norm), Paragraph(f"Rs. {total_taxable_sum:,.2f}", cell_right_bold)],
             [Paragraph("Total Tax Amount :", cell_norm), Paragraph(f"Rs. {total_gst_sum:,.2f}", cell_right_bold)],
-            [Paragraph("<b>Net Amount :</b>", ParagraphStyle('NetLbl', parent=cell_bold, fontSize=11.5, leading=14, textColor=PRIMARY_COLOR)),
-             Paragraph(f"<b>Rs. {current_bill_amount:,.2f}</b>", ParagraphStyle('NetVal', parent=cell_right_bold, fontSize=13.5, leading=16, textColor=PRIMARY_COLOR))],
         ]
+        if connection_charge_sum > Decimal('0.00'):
+            tax_rows.append([
+                Paragraph("Connection Charge :", cell_norm),
+                Paragraph(f"Rs. {connection_charge_sum:,.2f}", cell_right_bold),
+            ])
+        tax_rows.append([
+            Paragraph("<b>Net Amount :</b>", ParagraphStyle('NetLbl', parent=cell_bold, fontSize=11.5, leading=14, textColor=PRIMARY_COLOR)),
+            Paragraph(f"<b>Rs. {current_bill_amount:,.2f}</b>", ParagraphStyle('NetVal', parent=cell_right_bold, fontSize=13.5, leading=16, textColor=PRIMARY_COLOR)),
+        ])
 
         net_calc_table = Table(tax_rows, colWidths=[160, 145])
         net_calc_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, -1), CARD_BG),
             ('LINEBELOW', (0, 0), (-1, 0), 1, PRIMARY_COLOR),
-            ('LINEABOVE', (0, 3), (-1, 3), 1, BORDER_COLOR),
+            ('LINEABOVE', (0, -1), (-1, -1), 1, BORDER_COLOR),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('TOPPADDING', (0, 0), (-1, -1), 2.5),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
