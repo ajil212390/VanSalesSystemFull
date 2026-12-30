@@ -8811,8 +8811,12 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                     prod = Product.objects.filter(ProductId=p_id).first() if p_id else None
                     if not prod:
                         continue
-                    tot_deliv += qty
-                    tot_empty += empty_qty
+                    _cat_n = prod.Category.CategoryName.lower() if (prod.Category and prod.Category.CategoryName) else ''
+                    _p_n = (prod.ProductName or '').lower()
+                    _is_cyl = ('cylinder' in _cat_n) or ('cylinder' in _p_n) or ('kg' in _p_n) or ('lpg' in _p_n)
+                    if _is_cyl:
+                        tot_deliv += qty
+                        tot_empty += empty_qty
 
                     cust = sale.CustomerLedger
                     cust_special_rate = None
@@ -13275,8 +13279,12 @@ class SalesViewSet(viewsets.ModelViewSet):
                     line_sgst = Decimal('0.00')
 
                 if is_cylinder:
-                    tot_deliv += qty
-                    tot_empty += empty_qty
+                    _cat_n = prod.Category.CategoryName.lower() if (prod.Category and prod.Category.CategoryName) else ''
+                    _p_n = (prod.ProductName or '').lower()
+                    _is_cyl = ('cylinder' in _cat_n) or ('cylinder' in _p_n) or ('kg' in _p_n) or ('lpg' in _p_n)
+                    if _is_cyl:
+                        tot_deliv += qty
+                        tot_empty += empty_qty
                 tot_taxable += line_taxable
                 tot_cgst += line_cgst
                 tot_sgst += line_sgst

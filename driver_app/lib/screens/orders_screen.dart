@@ -1064,6 +1064,36 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                     const SizedBox(height: 4),
                     ...deliveredItems.map((it) {
                       final unitPrice = state.getCylinderPrice(it.cylinder, order.customer);
+                      final lowerName = it.cylinder.weight.toLowerCase();
+                      final isService = lowerName.contains('connection charge') ||
+                          lowerName.contains('connection fee') ||
+                          lowerName.contains('fitting') ||
+                          lowerName.contains('installation') ||
+                          lowerName.contains('labor') ||
+                          lowerName.contains('labour');
+                      final isAccessory = !isService &&
+                          (lowerName.contains('reg') ||
+                              lowerName.contains('pipe') ||
+                              lowerName.contains('tube') ||
+                              lowerName.contains('hose') ||
+                              lowerName.contains('stove') ||
+                              lowerName.contains('burner') ||
+                              lowerName.contains('lighter') ||
+                              lowerName.contains('cap') ||
+                              (!lowerName.contains('kg') && !lowerName.contains('cyl')));
+                      final IconData rowIcon = isService
+                          ? Icons.receipt_long_rounded
+                          : isAccessory
+                              ? Icons.inventory_2_outlined
+                              : Icons.propane_tank_rounded;
+                      final Color iconBg = isService
+                          ? const Color(0xFFF1F5F9)
+                          : isAccessory
+                              ? const Color(0xFFF8FAFC)
+                              : const Color(0xFFFDF2F4);
+                      final Color iconColor = isService
+                          ? const Color(0xFF475569)
+                          : const Color(0xFF800020);
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Row(
@@ -1072,32 +1102,36 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                               width: 22,
                               height: 22,
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFDF2F4),
+                                color: iconBg,
                                 borderRadius: BorderRadius.circular(5),
                               ),
-                              child: const Center(
-                                child: Icon(Icons.propane_tank_rounded, size: 12, color: Color(0xFF800020)),
+                              child: Center(
+                                child: Icon(rowIcon, size: 12, color: iconColor),
                               ),
                             ),
                             const SizedBox(width: 7),
-                            Text(
-                              '${it.deliveryQty}×',
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFF800020),
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                it.deliveryQty > 1
-                                    ? '${_shortName(it.cylinder.weight)} @ ₹${unitPrice.toStringAsFixed(0)}'
-                                    : _shortName(it.cylinder.weight),
+                            if (!isService) ...[
+                              Text(
+                                '${it.deliveryQty}×',
                                 style: GoogleFonts.inter(
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF0F172A),
+                                  fontWeight: FontWeight.w800,
+                                  color: iconColor,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            Expanded(
+                              child: Text(
+                                isService
+                                    ? _shortName(it.cylinder.weight)
+                                    : (it.deliveryQty > 1
+                                        ? '${_shortName(it.cylinder.weight)} @ ₹${unitPrice.toStringAsFixed(0)}'
+                                        : _shortName(it.cylinder.weight)),
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: isService ? FontWeight.w600 : FontWeight.w700,
+                                  color: isService ? const Color(0xFF475569) : const Color(0xFF0F172A),
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
