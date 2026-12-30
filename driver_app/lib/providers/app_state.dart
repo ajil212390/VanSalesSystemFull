@@ -1298,7 +1298,7 @@ class AppState extends ChangeNotifier {
       final pid = it['Product'] ?? it['product_id'];
       final pName = (it['ProductName'] ?? it['product_name'] ?? 'Accessory').toString();
       final q = safeInt(it['Quantity'], 1);
-      final r = safeDouble(it['Rate'], 0.0);
+      final r = safeDouble(it['UnitPrice'] ?? it['unit_price'] ?? it['Rate'] ?? it['rate'], 0.0);
 
       allBackendItems.add({
         'product_id': pid,

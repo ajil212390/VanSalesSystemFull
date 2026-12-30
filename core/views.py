@@ -7706,6 +7706,14 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             total_igst_amount = Decimal('0.00')
             total_gross_amount = Decimal('0.00')
 
+            is_package_sale = (
+                str(data.get('ticket_id') or '').upper().startswith('PK-')
+                or any(
+                    any(k in str(it.get('product_name') or it.get('weight') or it.get('name') or it.get('description') or '').lower()
+                        for k in ('fitting', 'installation', 'labor', 'labour', 'connection charge', 'connection fee'))
+                    for it in items
+                )
+            )
             processed_items = []
 
             for idx, item in enumerate(items, 1):
@@ -7728,7 +7736,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 is_service = ('service' in cat_n) or ('fitting' in p_n) or ('installation' in p_n) or ('labor' in p_n) or ('labour' in p_n) or ('connection charge' in p_n) or ('connection fee' in p_n)
 
                 cust_special_rate = None
-                if customer:
+                if customer and not is_package_sale:
                     cpp = CustomerProductPrice.objects.filter(CustomerLedger=customer, Product=prod).first()
                     if cpp and cpp.SpecialPrice and cpp.SpecialPrice > Decimal('0.00'):
                         cust_special_rate = Decimal(str(cpp.SpecialPrice))
