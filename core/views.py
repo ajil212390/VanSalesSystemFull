@@ -7717,17 +7717,17 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 prod = Product.objects.filter(ProductId=p_id).first() if p_id else None
                 if not prod:
                     item_desc = str(item.get('product_name') or item.get('weight') or item.get('name') or item.get('description') or '').lower()
-                    if 'fitting' in item_desc or 'installation' in item_desc or 'labor' in item_desc or 'labour' in item_desc:
-                        prod = Product.objects.filter(CompanyId=company_id, ProductName__icontains='Fitting').first()
+                    if 'fitting' in item_desc or 'installation' in item_desc or 'labor' in item_desc or 'labour' in item_desc or 'connection charge' in item_desc or 'connection fee' in item_desc:
+                        prod = Product.objects.filter(CompanyId=company_id).filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
                         if not prod:
-                            prod = Product.objects.filter(ProductName__icontains='Fitting').first()
+                            prod = Product.objects.filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
                 if not prod:
                     continue
 
                 cat_n = prod.Category.CategoryName.lower() if prod.Category else ''
                 p_n = prod.ProductName.lower()
                 is_cylinder = ('cylinder' in cat_n) or ('cylinder' in p_n) or ('kg' in p_n) or ('lpg' in p_n)
-                is_service = ('service' in cat_n) or ('fitting' in p_n) or ('installation' in p_n) or ('labor' in p_n) or ('labour' in p_n)
+                is_service = ('service' in cat_n) or ('fitting' in p_n) or ('installation' in p_n) or ('labor' in p_n) or ('labour' in p_n) or ('connection charge' in p_n) or ('connection fee' in p_n)
 
                 cust_special_rate = None
                 if customer:
@@ -12440,6 +12440,39 @@ def get_or_create_walkin_customer_ledger(company_id=1):
     )
 
 
+def get_or_create_connection_charge_ledger(company_id=1):
+    """
+    Returns a dedicated 'Connection Charge Income' ledger under an Income group
+    so connection/fitting charges are tracked separately from product sales.
+    """
+    existing = (
+        Ledger.objects.filter(CompanyId=company_id, LedgerName__iexact='Connection Charge Income').first()
+        or Ledger.objects.filter(CompanyId=company_id, LedgerName__iexact='Connection Charges').first()
+        or Ledger.objects.filter(CompanyId=company_id, LedgerName__iexact='Connection Charge').first()
+        or Ledger.objects.filter(CompanyId=company_id, LedgerName__icontains='Connection Charge').first()
+    )
+    if existing:
+        return existing
+
+    income_group = (
+        Group.objects.filter(GroupName__icontains='Direct Income').first()
+        or Group.objects.filter(GroupName__icontains='Indirect Income').first()
+        or Group.objects.filter(Nature='Income').first()
+        or Group.objects.filter(GroupName__icontains='Sales').first()
+    )
+    if not income_group:
+        return None
+
+    safe_sync_sequence('Ledger', 'LedgerId')
+    return Ledger.objects.create(
+        CompanyId=company_id,
+        LedgerName='Connection Charge Income',
+        Group=income_group,
+        OpeningBalance=Decimal('0.00'),
+        OpeningBalanceType='CR',
+    )
+
+
 def post_sale_voucher(sale, company_id=1, sync_balances=True):
     """
     Creates or updates the double-entry accounting vouchers for an approved sale:
@@ -12612,14 +12645,22 @@ def post_sale_voucher(sale, company_id=1, sync_balances=True):
 
         safe_sync_sequence('VoucherLine', 'VoucherLineId')
 
-        # Build detailed item narrative
+        # Build detailed item narrative & separate Connection Charge taxable amount
         prod_items = []
-        for line in sale.lines.select_related('Product', 'Unit').all():
+        conn_charge_taxable = Decimal('0.00')
+        for line in sale.lines.select_related('Product', 'Product__Category', 'Unit').all():
             pname = line.Product.ProductName if line.Product else (line.ProductName or 'LPG Cylinder')
             q_num = int(line.Quantity) if line.Quantity == int(line.Quantity) else line.Quantity
             u_str = f" {line.Unit.UnitName}" if line.Unit and line.Unit.UnitName else " NOS"
-            l_amt = float(getattr(line, 'Total', getattr(line, 'TotalAmount', 0)) or 0)
-            prod_items.append(f"{pname} ({q_num}{u_str} @ Rs. {l_amt:,.2f})")
+            l_amt_dec = Decimal(str(getattr(line, 'Total', getattr(line, 'TotalAmount', 0)) or 0))
+            l_tax_dec = Decimal(str(getattr(line, 'TaxAmount', 0) or 0))
+            prod_items.append(f"{pname} ({q_num}{u_str} @ Rs. {float(l_amt_dec):,.2f})")
+
+            cat_n = line.Product.Category.CategoryName.lower() if (line.Product and line.Product.Category) else ''
+            p_n = (pname or '').lower()
+            is_conn_srv = any(k in p_n for k in ('connection charge', 'connection fee', 'fitting', 'installation', 'labor', 'labour')) or ('service' in cat_n)
+            if is_conn_srv and l_amt_dec > Decimal('0.00'):
+                conn_charge_taxable += max(Decimal('0.00'), l_amt_dec - l_tax_dec)
 
         if len(prod_items) == 1:
             line_narr = f"Sales: {prod_items[0]}"
@@ -12674,10 +12715,23 @@ def post_sale_voucher(sale, company_id=1, sync_balances=True):
                 tax_credited += tax
                 v_line += 1
 
-        # Line 2: Credit Sales Account for the balanced taxable amount
+        # Line 2+: Credit Connection Charge Income (if any) & Sales Account for balanced taxable total
         cr_sales_amt = gross_bill - tax_credited
+        cr_conn_amt = min(cr_sales_amt, conn_charge_taxable.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)) if conn_charge_taxable > Decimal('0.00') else Decimal('0.00')
+        if cr_conn_amt > Decimal('0.00'):
+            conn_led = get_or_create_connection_charge_ledger(company_id) or sales_led or customer
+            if conn_led:
+                affected_ledgers.add(conn_led.LedgerId)
+                VoucherLine.objects.create(
+                    Voucher=sales_voucher, LineNo=v_line, Ledger=conn_led,
+                    DebitAmount=Decimal('0.00'), CreditAmount=cr_conn_amt,
+                    Narration=f"Connection Charge {sale.SalesNo}"
+                )
+                v_line += 1
+                cr_sales_amt -= cr_conn_amt
+
         target_sales = sales_led or customer
-        if cr_sales_amt > 0 and target_sales:
+        if cr_sales_amt > Decimal('0.00') and target_sales:
             affected_ledgers.add(target_sales.LedgerId)
             VoucherLine.objects.create(
                 Voucher=sales_voucher, LineNo=v_line, Ledger=target_sales,
@@ -13108,17 +13162,17 @@ class SalesViewSet(viewsets.ModelViewSet):
                 prod = Product.objects.filter(ProductId=p_id).first() if p_id else None
                 if not prod:
                     item_desc = str(item.get('ProductName') or item.get('product_name') or item.get('name') or item.get('description') or '').lower()
-                    if 'fitting' in item_desc or 'installation' in item_desc or 'labor' in item_desc or 'labour' in item_desc:
-                        prod = Product.objects.filter(CompanyId=company_id, ProductName__icontains='Fitting').first()
+                    if 'fitting' in item_desc or 'installation' in item_desc or 'labor' in item_desc or 'labour' in item_desc or 'connection charge' in item_desc or 'connection fee' in item_desc:
+                        prod = Product.objects.filter(CompanyId=company_id).filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
                         if not prod:
-                            prod = Product.objects.filter(ProductName__icontains='Fitting').first()
+                            prod = Product.objects.filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
                 if not prod:
                     continue
 
                 cat_n = prod.Category.CategoryName.lower() if prod.Category else ''
                 p_n = prod.ProductName.lower()
                 is_cylinder = ('cylinder' in cat_n) or ('cylinder' in p_n) or ('kg' in p_n) or ('lpg' in p_n)
-                is_service = ('service' in cat_n) or ('fitting' in p_n) or ('installation' in p_n) or ('labor' in p_n) or ('labour' in p_n)
+                is_service = ('service' in cat_n) or ('fitting' in p_n) or ('installation' in p_n) or ('labor' in p_n) or ('labour' in p_n) or ('connection charge' in p_n) or ('connection fee' in p_n)
 
                 qty = Decimal(str(item.get('Quantity') or item.get('qty') or 1))
                 empty_qty = Decimal(str(item.get('EmptyQuantity') or item.get('empty_qty') or 0))

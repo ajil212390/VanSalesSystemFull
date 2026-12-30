@@ -73,9 +73,9 @@ export const ConnectionPackageFormPage: React.FC = () => {
     { Product: string; Quantity: number; UnitPrice: number; TotalAmount: number }[]
   >([]);
 
-  // Labor / Installation charge: DEFAULT 0 (user explicitly requested no auto-added labor fee)
+  // Connection Charge: DEFAULT 0 (auto-adjusted if override > items sum)
   const [laborCharge, setLaborCharge] = useState<number>(0);
-  const [laborDesc, setLaborDesc] = useState('Fitting & Installation Charge');
+  const [laborDesc, setLaborDesc] = useState('Connection Charge');
 
   // Custom Total Override
   const [customTotal, setCustomTotal] = useState<number | ''>('');
@@ -141,7 +141,7 @@ export const ConnectionPackageFormPage: React.FC = () => {
       setCylinderQty(Number(existingPackage.CylinderQty || 1));
       setCylinderRate(Number(existingPackage.CylinderRate || 0));
       setLaborCharge(Number(existingPackage.LaborCharge || 0));
-      setLaborDesc(existingPackage.LaborDescription || 'Fitting & Installation Charge');
+      setLaborDesc(existingPackage.LaborDescription || 'Connection Charge');
       setCustomTotal(Number(existingPackage.TotalAmount || 0));
       setIsActive(existingPackage.IsActive !== false);
       setItems(
@@ -240,8 +240,12 @@ export const ConnectionPackageFormPage: React.FC = () => {
   // Financial Calculations
   const calculatedCylinderDeposit = (cylinderQty || 0) * (cylinderRate || 0);
   const calculatedItemsTotal = items.reduce((sum, it) => sum + (it.TotalAmount || 0), 0);
-  const autoSumTotal = calculatedCylinderDeposit + calculatedItemsTotal + (laborCharge || 0);
+  const baseItemsSum = calculatedCylinderDeposit + calculatedItemsTotal;
+  const autoSumTotal = baseItemsSum + (laborCharge || 0);
   const effectiveTotal = customTotal !== '' ? Number(customTotal) : autoSumTotal;
+  const overrideDiff = customTotal !== '' ? Number((Number(customTotal) - baseItemsSum).toFixed(2)) : 0;
+  const isAutoAdjustedLabor = customTotal !== '' && overrideDiff > 0;
+  const effectiveLaborCharge = isAutoAdjustedLabor ? overrideDiff : (laborCharge || 0);
 
   // Mutation: Save Package
   const saveMutation = useMutation({
@@ -302,8 +306,8 @@ export const ConnectionPackageFormPage: React.FC = () => {
       CylinderProduct: cylinderProductId ? Number(cylinderProductId) : null,
       CylinderQty: cylinderQty || 1,
       CylinderRate: cylinderRate || 0,
-      LaborCharge: laborCharge || 0,
-      LaborDescription: laborDesc.trim() || 'Fitting & Installation Charge',
+      LaborCharge: effectiveLaborCharge,
+      LaborDescription: laborDesc.trim() || 'Connection Charge',
       TotalAmount: effectiveTotal,
       IsActive: isActive,
       items: items
@@ -621,7 +625,7 @@ export const ConnectionPackageFormPage: React.FC = () => {
                 )}
               </Paper>
 
-              {/* ── 4. INSTALLATION & LABOR FEE (NO COUNTER BADGE) ── */}
+              {/* ── 4. CONNECTION CHARGE (NO COUNTER BADGE) ── */}
               <Paper
                 p="md"
                 radius="md"
@@ -632,25 +636,25 @@ export const ConnectionPackageFormPage: React.FC = () => {
                   <Group gap="xs">
                     <IconTools size={18} color="#800020" stroke={2} />
                     <Text fw={700} style={{ color: '#800020', fontSize: 15 }}>
-                      Installation &amp; Labor Fee
+                      Connection Charge
                     </Text>
                   </Group>
                 </Group>
                 <Text size="xs" c="dimmed" mb="md">
-                  Labor and installation is ₹0 by default. Enter an amount only if you want to bill an additional labor charge.
+                  Connection charge is ₹0 by default. Enter an amount only if you want to bill an additional connection charge.
                 </Text>
 
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
                   <TextInput
-                    label="Labor Description"
-                    placeholder="Fitting & Installation Charge"
+                    label="Charge Description"
+                    placeholder="Connection Charge"
                     value={laborDesc}
                     onChange={(e) => setLaborDesc(e.currentTarget.value)}
                     styles={{ label: { fontWeight: 600, fontSize: 13, marginBottom: 4 } }}
                   />
 
                   <NumberInput
-                    label="Labor / Fitting Fee (₹)"
+                    label="Connection Charge (₹)"
                     hideControls
                     min={0}
                     decimalScale={2}
@@ -705,10 +709,10 @@ export const ConnectionPackageFormPage: React.FC = () => {
 
                 <Group justify="space-between">
                   <Text size="sm" c="dimmed">
-                    Labor / Fitting Fee:
+                    Connection Charge{isAutoAdjustedLabor ? ' (auto)' : ''}:
                   </Text>
-                  <Text size="sm" fw={600} c={laborCharge > 0 ? '#0f172a' : 'dimmed'}>
-                    ₹{(laborCharge || 0).toFixed(2)}
+                  <Text size="sm" fw={600} c={effectiveLaborCharge > 0 ? '#0f172a' : 'dimmed'}>
+                    ₹{effectiveLaborCharge.toFixed(2)}
                   </Text>
                 </Group>
 
@@ -738,6 +742,16 @@ export const ConnectionPackageFormPage: React.FC = () => {
                       description: { fontSize: 11, marginBottom: 4 },
                     }}
                   />
+                  {isAutoAdjustedLabor && (
+                    <Text size="xs" c="teal" fw={600} mt={4}>
+                      Extra ₹{overrideDiff.toFixed(2)} auto-added to Connection Charge so invoice matches ₹{effectiveTotal.toFixed(2)}.
+                    </Text>
+                  )}
+                  {customTotal !== '' && overrideDiff < 0 && (
+                    <Text size="xs" c="red" fw={600} mt={4}>
+                      Override is ₹{Math.abs(overrideDiff).toFixed(2)} lower than items sum — reduce cylinder/accessory rates so the invoice matches.
+                    </Text>
+                  )}
                 </Box>
 
                 <Paper
