@@ -8827,7 +8827,12 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         gross_unit = rate if rate > Decimal('0.00') else default_prod_rate
                     line_gross = qty * gross_unit
                     raw_item_gst = item.get('tax_percent') or item.get('TaxPercent') or item.get('gst_pct') or item.get('gstPercentage')
-                    if raw_item_gst is not None and str(raw_item_gst).strip() != '':
+                    _pn_l = (prod.ProductName or '').lower()
+                    _cn_l = prod.Category.CategoryName.lower() if (prod.Category and prod.Category.CategoryName) else ''
+                    _is_srv_line = any(k in _pn_l for k in ('connection charge', 'connection fee', 'fitting', 'installation', 'labor', 'labour')) or ('service' in _cn_l)
+                    if _is_srv_line:
+                        gst_p = Decimal('0.00')
+                    elif raw_item_gst is not None and str(raw_item_gst).strip() != '':
                         gst_p = Decimal(str(raw_item_gst))
                     else:
                         gst_p = Decimal(str(prod.GSTPercentage or '0.00'))
