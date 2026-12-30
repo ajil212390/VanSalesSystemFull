@@ -7749,7 +7749,9 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 line_gross_total = qty * gross_unit_rate
 
                 raw_item_gst = item.get('tax_percent') or item.get('TaxPercent') or item.get('gst_pct') or item.get('gstPercentage')
-                if raw_item_gst is not None and str(raw_item_gst).strip() != '':
+                if is_service:
+                    gst_pct = Decimal('0.00')
+                elif raw_item_gst is not None and str(raw_item_gst).strip() != '':
                     gst_pct = Decimal(str(raw_item_gst))
                 else:
                     gst_pct = Decimal(str(prod.GSTPercentage or '0.00'))
@@ -12495,7 +12497,7 @@ def get_or_create_connection_charge_product(company_id=1):
         Category=srv_cat,
         Unit=nos_unit,
         HSNCode='998719',
-        GSTPercentage=Decimal('18.00'),
+        GSTPercentage=Decimal('0.00'),
         IsActive=True,
     )
 

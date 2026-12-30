@@ -1327,7 +1327,7 @@ class AppState extends ChangeNotifier {
         'qty': 1,
         'empty_qty': 0,
         'rate': laborCharge,
-        'gst_pct': 18,
+        'gst_pct': 0,
       });
     }
 
