@@ -734,9 +734,8 @@ def generate_tax_invoice_pdf(sale):
             colWidths=[395, 150],
         )
         conn_row_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FDF2F4')),
+            ('BACKGROUND', (0, 0), (-1, -1), colors.white),
             ('BOX', (0, 0), (-1, -1), 1, BORDER_COLOR),
-            ('LINEABOVE', (0, 0), (-1, 0), 0.75, PRIMARY_COLOR),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('TOPPADDING', (0, 0), (-1, -1), 3),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 3),

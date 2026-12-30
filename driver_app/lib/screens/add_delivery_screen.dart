@@ -3063,7 +3063,11 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
                               ),
                             ),
                           )),
-                  if (_searchCustController.text.trim().isNotEmpty && filteredCustomers.isEmpty)
+                  if (_searchCustController.text.trim().isNotEmpty &&
+                      !widget.parentState.customers.any((c) {
+                        final q = _searchCustController.text.trim().toLowerCase();
+                        return c.name.toLowerCase().contains(q) || c.phone.contains(q);
+                      }))
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       color: const Color(0xFFFDF2F4),

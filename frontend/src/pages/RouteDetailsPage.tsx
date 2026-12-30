@@ -189,6 +189,17 @@ const getLineBreakdownItems = (
   for (const ln of lines) {
     const qty = Number(ln[field] || 0);
     if (qty <= 0) continue;
+    const rawName = String(ln.product_name || '').toLowerCase();
+    if (
+      rawName.includes('connection charge') ||
+      rawName.includes('connection fee') ||
+      rawName.includes('fitting') ||
+      rawName.includes('installation') ||
+      rawName.includes('labor') ||
+      rawName.includes('labour')
+    ) {
+      continue;
+    }
     const label = formatShortProductName(ln.product_name) || 'Item';
     grouped.set(label, (grouped.get(label) || 0) + qty);
   }
