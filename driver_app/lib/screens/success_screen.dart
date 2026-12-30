@@ -958,12 +958,17 @@ class _SuccessScreenState extends State<SuccessScreen> with TickerProviderStateM
                               ),
                             ),
                             const SizedBox(width: 5),
-                            Text(
-                              item.cylinder.weight,
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF0F172A),
+                            Flexible(
+                              child: Text(
+                                item.cylinder.weight,
+                                softWrap: true,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF0F172A),
+                                ),
                               ),
                             ),
                           ],
@@ -1038,12 +1043,17 @@ class _SuccessScreenState extends State<SuccessScreen> with TickerProviderStateM
                               ),
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              item.cylinder.weight,
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF0F172A),
+                            Flexible(
+                              child: Text(
+                                item.cylinder.weight,
+                                softWrap: true,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF0F172A),
+                                ),
                               ),
                             ),
                           ],

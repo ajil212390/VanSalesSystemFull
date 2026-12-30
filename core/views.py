@@ -7718,9 +7718,7 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 if not prod:
                     item_desc = str(item.get('product_name') or item.get('weight') or item.get('name') or item.get('description') or '').lower()
                     if 'fitting' in item_desc or 'installation' in item_desc or 'labor' in item_desc or 'labour' in item_desc or 'connection charge' in item_desc or 'connection fee' in item_desc:
-                        prod = Product.objects.filter(CompanyId=company_id).filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
-                        if not prod:
-                            prod = Product.objects.filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
+                        prod = get_or_create_connection_charge_product(company_id)
                 if not prod:
                     continue
 
@@ -12440,6 +12438,60 @@ def get_or_create_walkin_customer_ledger(company_id=1):
     )
 
 
+def get_or_create_connection_charge_product(company_id=1):
+    """
+    Returns a service Product for 'Connection Charge' so connection/fitting
+    lines on package sales are never silently dropped from invoices or vouchers.
+    """
+    existing = (
+        Product.objects.filter(CompanyId=company_id).filter(
+            Q(ProductName__icontains='Connection Charge')
+            | Q(ProductName__icontains='Connection Fee')
+            | Q(ProductName__icontains='Fitting')
+            | Q(ProductName__icontains='Installation')
+        ).first()
+        or Product.objects.filter(
+            Q(ProductName__icontains='Connection Charge')
+            | Q(ProductName__icontains='Connection Fee')
+            | Q(ProductName__icontains='Fitting')
+            | Q(ProductName__icontains='Installation')
+        ).first()
+    )
+    if existing:
+        return existing
+
+    srv_cat = (
+        Category.objects.filter(CompanyId=company_id, CategoryName__icontains='Service').first()
+        or Category.objects.filter(CategoryName__icontains='Service').first()
+    )
+    if not srv_cat:
+        safe_sync_sequence('Category', 'CategoryId')
+        srv_cat = Category.objects.create(CompanyId=company_id, CategoryName='Services')
+
+    nos_unit = (
+        Unit.objects.filter(CompanyId=company_id, UnitName__iexact='NOS').first()
+        or Unit.objects.filter(UnitName__iexact='NOS').first()
+        or Unit.objects.filter(CompanyId=company_id).first()
+        or Unit.objects.first()
+    )
+    if not nos_unit:
+        safe_sync_sequence('Unit', 'UnitId')
+        nos_unit = Unit.objects.create(CompanyId=company_id, UnitName='NOS', IsActive=True)
+
+    safe_sync_sequence('Product', 'ProductId')
+    return Product.objects.create(
+        CompanyId=company_id,
+        ProductCode='SRV-CONN',
+        ProductName='Connection Charge',
+        AppProductName='Connection Charge',
+        Category=srv_cat,
+        Unit=nos_unit,
+        HSNCode='998719',
+        GSTPercentage=Decimal('18.00'),
+        IsActive=True,
+    )
+
+
 def get_or_create_connection_charge_ledger(company_id=1):
     """
     Returns a dedicated 'Connection Charge Income' ledger under an Income group
@@ -13163,9 +13215,7 @@ class SalesViewSet(viewsets.ModelViewSet):
                 if not prod:
                     item_desc = str(item.get('ProductName') or item.get('product_name') or item.get('name') or item.get('description') or '').lower()
                     if 'fitting' in item_desc or 'installation' in item_desc or 'labor' in item_desc or 'labour' in item_desc or 'connection charge' in item_desc or 'connection fee' in item_desc:
-                        prod = Product.objects.filter(CompanyId=company_id).filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
-                        if not prod:
-                            prod = Product.objects.filter(Q(ProductName__icontains='Connection Charge') | Q(ProductName__icontains='Fitting')).first()
+                        prod = get_or_create_connection_charge_product(company_id)
                 if not prod:
                     continue
 

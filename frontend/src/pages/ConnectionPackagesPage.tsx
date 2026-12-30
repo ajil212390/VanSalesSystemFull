@@ -97,7 +97,7 @@ export const ConnectionPackagesPage: React.FC = () => {
               Connection Packages
             </Title>
             <Text size="xs" c="dimmed" mt={2}>
-              New cylinder connection packages, accessory bundles &amp; fitting fee tariffs
+              New cylinder connection packages, accessory bundles &amp; connection charge tariffs
             </Text>
           </div>
 
@@ -158,7 +158,7 @@ export const ConnectionPackagesPage: React.FC = () => {
               No connection packages found.
             </Text>
             <Text size="xs" c="dimmed" mt={4}>
-              Click "New Package" to bundle cylinders, accessories, and fitting fees together.
+              Click "New Package" to bundle cylinders, accessories, and connection charges together.
             </Text>
           </Box>
         ) : (
@@ -176,7 +176,7 @@ export const ConnectionPackagesPage: React.FC = () => {
                     ACCESSORIES &amp; ITEMS
                   </Table.Th>
                   <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right' }}>
-                    LABOR / FITTING
+                    CONNECTION CHARGE
                   </Table.Th>
                   <Table.Th style={{ color: '#64748b', fontSize: 11, fontWeight: 700, letterSpacing: '0.5px', textAlign: 'right' }}>
                     TOTAL PRICE
@@ -269,7 +269,7 @@ export const ConnectionPackagesPage: React.FC = () => {
                           ₹{Number(pkg.LaborCharge || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </Text>
                         <Text size="10px" c="dimmed">
-                          {pkg.LaborDescription || 'Fitting Charge'}
+                          {pkg.LaborDescription || 'Connection Charge'}
                         </Text>
                       </Table.Td>
 

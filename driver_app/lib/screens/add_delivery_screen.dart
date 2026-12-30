@@ -2325,6 +2325,7 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
   Map<String, dynamic>? _selectedPackage;
   Customer? _selectedCustomer;
   String _paymentMode = 'Cash';
+  final _amountController = TextEditingController();
   final _cashController = TextEditingController();
   final _upiController = TextEditingController();
   final _searchCustController = TextEditingController();
@@ -2340,6 +2341,7 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
 
   @override
   void dispose() {
+    _amountController.dispose();
     _cashController.dispose();
     _upiController.dispose();
     _searchCustController.dispose();
@@ -2423,18 +2425,37 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
     final total = safeDouble(_selectedPackage!['TotalAmount']);
     double cashAmt = 0.0;
     double upiAmt = 0.0;
+    double collectedAmt = total;
 
-    if (_paymentMode == 'Split') {
+    if (_paymentMode == 'Credit') {
+      collectedAmt = 0.0;
+      cashAmt = 0.0;
+      upiAmt = 0.0;
+    } else if (_paymentMode == 'Split') {
       cashAmt = double.tryParse(_cashController.text.replaceAll(',', '').trim()) ?? 0;
       upiAmt = double.tryParse(_upiController.text.replaceAll(',', '').trim()) ?? 0;
       if (cashAmt + upiAmt <= 0) {
         AppToast.warning(context, 'Please enter valid split cash and UPI amounts');
         return;
       }
-    } else if (_paymentMode == 'Cash') {
-      cashAmt = total;
+      collectedAmt = cashAmt + upiAmt;
     } else {
-      upiAmt = total;
+      final rawTyped = _amountController.text.replaceAll(',', '').trim();
+      if (rawTyped.isNotEmpty) {
+        final parsed = double.tryParse(rawTyped);
+        if (parsed == null || parsed < 0) {
+          AppToast.warning(context, 'Please enter a valid amount');
+          return;
+        }
+        collectedAmt = parsed;
+      } else {
+        collectedAmt = total;
+      }
+      if (_paymentMode == 'Cash') {
+        cashAmt = collectedAmt;
+      } else {
+        upiAmt = collectedAmt;
+      }
     }
 
     setState(() => _isSubmitting = true);
@@ -2445,6 +2466,7 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
         package: _selectedPackage!,
         paymentMode: _paymentMode,
         totalAmount: total,
+        amountCollected: collectedAmt,
         cashAmount: cashAmt,
         upiAmount: upiAmt,
       );
@@ -2494,17 +2516,23 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
                 0));
 
     String submitButtonLabel;
+    final double typedAmt = double.tryParse(_amountController.text.replaceAll(',', '').trim()) ?? totalAmount;
     if (_selectedCustomer == null) {
       submitButtonLabel = 'SELECT CUSTOMER';
     } else if (_selectedPackage == null) {
       submitButtonLabel = 'SELECT CONNECTION PACKAGE';
-    } else if (_paymentMode == 'Split' &&
-        ((double.tryParse(_cashController.text.replaceAll(',', '').trim()) ?? 0) +
-                (double.tryParse(_upiController.text.replaceAll(',', '').trim()) ?? 0) <=
-            0)) {
-      submitButtonLabel = 'ENTER SPLIT AMOUNTS';
+    } else if (_paymentMode == 'Credit') {
+      submitButtonLabel = 'CONFIRM CREDIT \u2022 \u20B9${totalAmount.toStringAsFixed(0)}';
+    } else if (_paymentMode == 'Split') {
+      final c = double.tryParse(_cashController.text.replaceAll(',', '').trim()) ?? 0;
+      final u = double.tryParse(_upiController.text.replaceAll(',', '').trim()) ?? 0;
+      if (c + u <= 0) {
+        submitButtonLabel = 'ENTER SPLIT AMOUNTS';
+      } else {
+        submitButtonLabel = 'CONFIRM CONNECTION \u2022 \u20B9${(c + u).toStringAsFixed(0)}';
+      }
     } else {
-      submitButtonLabel = 'CONFIRM CONNECTION \u2022 \u20B9${totalAmount.toStringAsFixed(0)}';
+      submitButtonLabel = 'CONFIRM CONNECTION \u2022 \u20B9${typedAmt.toStringAsFixed(0)}';
     }
 
     return Container(
@@ -3779,11 +3807,17 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
                         setState(() {
                           _selectedPackage = pkg;
                           if (_paymentMode == 'Cash') {
+                            _amountController.text = total.toStringAsFixed(0);
                             _cashController.text = total.toStringAsFixed(0);
                             _upiController.text = '0';
                           } else if (_paymentMode == 'UPI') {
+                            _amountController.text = total.toStringAsFixed(0);
                             _cashController.text = '0';
                             _upiController.text = total.toStringAsFixed(0);
+                          } else if (_paymentMode == 'Credit') {
+                            _amountController.text = '0';
+                            _cashController.text = '0';
+                            _upiController.text = '0';
                           }
                           _syncSplitAmounts();
                         });
@@ -3904,7 +3938,10 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
       {'key': 'Cash', 'title': 'Cash', 'icon': Icons.payments_outlined},
       {'key': 'UPI', 'title': 'Bank', 'icon': Icons.qr_code_2_rounded},
       {'key': 'Split', 'title': 'Split', 'icon': Icons.call_split_rounded},
+      {'key': 'Credit', 'title': 'Credit', 'icon': Icons.credit_card_outlined},
     ];
+    final typedAmt = double.tryParse(_amountController.text.replaceAll(',', '').trim());
+    final remainingCredit = (typedAmt != null && typedAmt < totalAmount) ? (totalAmount - typedAmt) : 0.0;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -3950,18 +3987,24 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
                     setState(() {
                       _paymentMode = m['key'] as String;
                       if (_paymentMode == 'Cash' && totalAmount > 0) {
+                        _amountController.text = totalAmount.toStringAsFixed(0);
                         _cashController.text = totalAmount.toStringAsFixed(0);
                         _upiController.text = '0';
                       } else if (_paymentMode == 'UPI' && totalAmount > 0) {
+                        _amountController.text = totalAmount.toStringAsFixed(0);
                         _cashController.text = '0';
                         _upiController.text = totalAmount.toStringAsFixed(0);
+                      } else if (_paymentMode == 'Credit') {
+                        _amountController.text = '0';
+                        _cashController.text = '0';
+                        _upiController.text = '0';
                       }
                       _syncSplitAmounts();
                     });
                   },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
-                    margin: EdgeInsets.only(right: m['key'] != 'Split' ? 8 : 0),
+                    margin: EdgeInsets.only(right: m['key'] != 'Credit' ? 6 : 0),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                     decoration: BoxDecoration(
                       color: isSel ? const Color(0xFFFDF2F4) : const Color(0xFFF8FAFC),
@@ -4003,6 +4046,110 @@ class _NewConnectionSheetState extends State<_NewConnectionSheet> {
               );
             }).toList(),
           ),
+
+          // Editable Amount Collected input for Cash & Bank/UPI
+          if (_paymentMode == 'Cash' || _paymentMode == 'UPI') ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFDF2F4),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFF5C2CB)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _paymentMode == 'Cash' ? 'CASH COLLECTED (\u20B9)' : 'BANK / UPI COLLECTED (\u20B9)',
+                        style: GoogleFonts.inter(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF800020),
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      if (totalAmount > 0)
+                        Text(
+                          'Bill: \u20B9${totalAmount.toStringAsFixed(0)}',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF475569),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _amountController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    style: GoogleFonts.inter(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF0F172A),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: totalAmount > 0 ? totalAmount.toStringAsFixed(0) : '0',
+                      prefixText: '\u20B9 ',
+                      filled: true,
+                      fillColor: Colors.white,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Color(0xFF800020), width: 1.5),
+                      ),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  if (remainingCredit > 0) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Balance on Credit: \u20B9${remainingCredit.toStringAsFixed(0)}',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF9A3412),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+
+          // Credit info box
+          if (_paymentMode == 'Credit') ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Text(
+                'Full package amount (\u20B9${totalAmount.toStringAsFixed(0)}) will be added to customer credit balance.',
+                style: GoogleFonts.inter(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF92400E),
+                ),
+              ),
+            ),
+          ],
 
           // Split Payment Amounts Container (Matches Delivery UI Split Bar)
           if (_paymentMode == 'Split') ...[

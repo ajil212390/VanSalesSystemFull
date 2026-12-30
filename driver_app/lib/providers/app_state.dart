@@ -1233,6 +1233,7 @@ class AppState extends ChangeNotifier {
     required Map<String, dynamic> package,
     required String paymentMode,
     required double totalAmount,
+    double? amountCollected,
     double? cashAmount,
     double? upiAmount,
   }) async {
@@ -1330,9 +1331,24 @@ class AppState extends ChangeNotifier {
       });
     }
 
-    final isSplit = paymentMode.toLowerCase() == 'split';
-    final effCash = isSplit ? (cashAmount ?? 0.0) : (paymentMode.toLowerCase() == 'cash' ? totalAmount : 0.0);
-    final effUpi = isSplit ? (upiAmount ?? 0.0) : (paymentMode.toLowerCase().contains('upi') ? totalAmount : 0.0);
+    final pmLower = paymentMode.toLowerCase();
+    final isSplit = pmLower == 'split';
+    final isCredit = pmLower == 'credit';
+    final double effCash = isCredit
+        ? 0.0
+        : isSplit
+            ? (cashAmount ?? 0.0)
+            : (pmLower == 'cash' ? (amountCollected ?? cashAmount ?? totalAmount) : 0.0);
+    final double effUpi = isCredit
+        ? 0.0
+        : isSplit
+            ? (upiAmount ?? 0.0)
+            : ((pmLower.contains('upi') || pmLower.contains('bank')) ? (amountCollected ?? upiAmount ?? totalAmount) : 0.0);
+    final double effCollected = isCredit
+        ? 0.0
+        : isSplit
+            ? (amountCollected ?? (effCash + effUpi))
+            : (amountCollected ?? (effCash + effUpi));
 
     final newOrder = DeliveryOrder(
       ticketId: ticketId,
@@ -1351,7 +1367,7 @@ class AppState extends ChangeNotifier {
       ],
       totalCylinders: cylinderQty,
       totalEmpties: 0,
-      amount: totalAmount,
+      amount: effCollected,
       paymentMethod: paymentMode,
       cashAmount: effCash,
       upiAmount: effUpi,
@@ -1369,7 +1385,7 @@ class AppState extends ChangeNotifier {
           customerLedgerId: customer.ledgerId ?? 0,
           items: allBackendItems,
           paymentMethod: paymentMode,
-          amountCollected: totalAmount,
+          amountCollected: effCollected,
           cashAmount: effCash,
           upiAmount: effUpi,
           ticketId: ticketId,
