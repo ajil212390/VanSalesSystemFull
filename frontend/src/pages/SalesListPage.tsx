@@ -674,9 +674,24 @@ export const SalesListPage: React.FC = () => {
     });
 
     const salesRefUpperSet = new Set<string>();
+    const salePaidByRefUpper = new Map<string, number>();
     sales.forEach((s: any) => {
-      if (s.InvoiceNo) salesRefUpperSet.add(String(s.InvoiceNo).trim().toUpperCase());
-      if (s.SalesNo) salesRefUpperSet.add(String(s.SalesNo).trim().toUpperCase());
+      if (s.Status === 'CANCELLED') return;
+      const isApproved = Boolean(s.IsApproved || s.is_approved);
+      if (!isApproved) return;
+      const rawPaid = Number(s.PaidAmount ?? 0);
+      const advAdj = Number(s.advance_adjusted ?? s.AdvanceAdjusted ?? 0);
+      const cashPaid = Math.max(0, rawPaid - advAdj);
+      if (s.InvoiceNo) {
+        const k = String(s.InvoiceNo).trim().toUpperCase();
+        salesRefUpperSet.add(k);
+        salePaidByRefUpper.set(k, cashPaid);
+      }
+      if (s.SalesNo) {
+        const k = String(s.SalesNo).trim().toUpperCase();
+        salesRefUpperSet.add(k);
+        salePaidByRefUpper.set(k, cashPaid);
+      }
     });
 
     let total = 0;
@@ -712,29 +727,53 @@ export const SalesListPage: React.FC = () => {
       if (!isCustomer) return;
 
       const narr = String(p.Narration || '').toLowerCase();
+      const matchedSaleRefs = new Set<string>();
+
       if (narr.includes('sales receipt for') || narr.includes('receipt for sales')) {
         for (const ref of salesRefUpperSet) {
-          if (ref && narr.includes(ref.toLowerCase())) return;
+          if (ref && narr.includes(ref.toLowerCase())) {
+            matchedSaleRefs.add(ref);
+          }
         }
       }
 
       const againstBills = Array.isArray(p.against_bills) ? p.against_bills : [];
-      if (againstBills.some((b: string) => salesRefUpperSet.has(String(b).trim().toUpperCase()))) return;
+      againstBills.forEach((b: string) => {
+        const ref = String(b).trim().toUpperCase();
+        if (salesRefUpperSet.has(ref)) {
+          matchedSaleRefs.add(ref);
+        }
+      });
 
-      const hasSaleAllocation = (p.lines || []).some((l: any) =>
-        (l.allocations || []).some((a: any) => {
-          if (!a.BillReference) return false;
-          return salesRefUpperSet.has(String(a.BillReference).trim().toUpperCase());
-        })
-      );
-      if (hasSaleAllocation) return;
+      let allocOnMatchedSales = 0;
+      (p.lines || []).forEach((l: any) => {
+        (l.allocations || []).forEach((a: any) => {
+          if (!a.BillReference) return;
+          const ref = String(a.BillReference).trim().toUpperCase();
+          if (salesRefUpperSet.has(ref)) {
+            matchedSaleRefs.add(ref);
+            allocOnMatchedSales += Number(a.AllocatedAmount || 0);
+          }
+        });
+      });
 
       const recDate = p.payment_date
         ? String(p.payment_date).slice(0, 10)
         : (p.CreatedAt ? String(p.CreatedAt).split('T')[0] : (p.VoucherDate ? String(p.VoucherDate).slice(0, 10) : ''));
       if (!isDateInFilter(recDate)) return;
 
-      const amt = Number(p.Amount || 0);
+      let amt = Number(p.Amount || 0);
+      if (matchedSaleRefs.size > 0) {
+        let alreadyCountedOnSales = 0;
+        matchedSaleRefs.forEach((ref) => {
+          alreadyCountedOnSales += salePaidByRefUpper.get(ref) || 0;
+        });
+        const deductAmt = allocOnMatchedSales > 0
+          ? Math.min(allocOnMatchedSales, alreadyCountedOnSales)
+          : alreadyCountedOnSales;
+        amt = Math.max(0, amt - deductAmt);
+        if (amt <= 0.01) return;
+      }
       if (amt <= 0) return;
 
       total += amt;
