@@ -1028,14 +1028,27 @@ class RouteViewSet(viewsets.ModelViewSet):
             DeliveryNoteId__gt=latest_dn.DeliveryNoteId
         ).order_by('DeliveryNoteId').first()
 
-        # Sales data strictly for THIS active delivery note shift
+        # Sales data strictly for THIS delivery note shift (matching EndRouteDriverViewSet.list scoping)
         shift_sales_qs = Sales.objects.filter(
             CompanyId=company_id,
             RouteVehicleDriver_id=allocation_id,
-            CreatedAt__gte=latest_dn.CreatedAt
-        ).exclude(Status='CANCELLED')
+        ).exclude(Status='CANCELLED').exclude(
+            Q(InvoiceNo__startswith='INVM-') | Q(InvoiceNo__startswith='INVT-') | Q(InvoiceNo__startswith='INV-OFF-')
+        )
+        if latest_dn.CreatedAt:
+            shift_sales_qs = shift_sales_qs.filter(
+                Q(RouteTripId=latest_dn.DeliveryNoteId) |
+                (Q(RouteTripId__isnull=True) & Q(CreatedAt__gte=latest_dn.CreatedAt))
+            )
+        else:
+            shift_sales_qs = shift_sales_qs.filter(
+                Q(RouteTripId=latest_dn.DeliveryNoteId) | Q(RouteTripId__isnull=True)
+            )
         if next_dn and next_dn.CreatedAt:
-            shift_sales_qs = shift_sales_qs.filter(CreatedAt__lt=next_dn.CreatedAt)
+            shift_sales_qs = shift_sales_qs.filter(
+                Q(RouteTripId=latest_dn.DeliveryNoteId) |
+                (Q(RouteTripId__isnull=True) & Q(CreatedAt__lt=next_dn.CreatedAt))
+            )
 
         # Stock calculations from StockMovement starting from this Delivery Note
         first_dn_sm = StockMovement.objects.filter(
@@ -1365,7 +1378,10 @@ class RouteViewSet(viewsets.ModelViewSet):
 
         p_ids = set(base_movs.values_list('Product_id', flat=True))
         dn_p_ids = set(DeliveryNoteLine.objects.filter(DeliveryNote=latest_dn).values_list('Product_id', flat=True))
-        all_shift_p_ids = [pid for pid in p_ids.union(dn_p_ids) if pid is not None]
+        sale_p_ids = set(SalesLine.objects.filter(Sales__in=shift_sales_qs).values_list('Product_id', flat=True))
+        all_shift_p_ids = [pid for pid in p_ids.union(dn_p_ids).union(sale_p_ids) if pid is not None]
+
+        is_settled_dn = (latest_dn.Status or '').upper() in ('COMPLETED', 'SETTLED')
 
         products_qs = Product.objects.filter(ProductId__in=all_shift_p_ids).exclude(
             Q(Category__CategoryName__iexact='SERVICES') |
@@ -1379,19 +1395,36 @@ class RouteViewSet(viewsets.ModelViewSet):
             if is_cyl is None:
                 is_cyl = True
 
-            p_dn_in = base_movs.filter(Product=prod, TransactionType='DELIVERY_NOTE').aggregate(s=Sum('InQty'))['s'] or Decimal('0')
-            if p_dn_in == 0 and latest_dn:
-                p_dn_in = DeliveryNoteLine.objects.filter(DeliveryNote=latest_dn, Product=prod).aggregate(s=Sum('Quantity'))['s'] or Decimal('0')
+            p_dn_in = DeliveryNoteLine.objects.filter(DeliveryNote=latest_dn, Product=prod).aggregate(s=Sum('Quantity'))['s'] or Decimal('0')
+            if p_dn_in == 0:
+                p_dn_in = base_movs.filter(Product=prod, TransactionType='DELIVERY_NOTE').aggregate(s=Sum('InQty'))['s'] or Decimal('0')
 
-            p_sale_out = base_movs.filter(Product=prod, TransactionType='VAN_SALE').aggregate(s=Sum('OutQty'))['s'] or Decimal('0')
-            if p_sale_out == 0 and latest_dn:
-                p_sale_out = SalesLine.objects.filter(Sales__in=shift_sales_qs, Product=prod).aggregate(s=Sum('Quantity'))['s'] or Decimal('0')
+            p_sale_out = SalesLine.objects.filter(Sales__in=shift_sales_qs, Product=prod).aggregate(s=Sum('Quantity'))['s'] or Decimal('0')
+            if p_sale_out == 0:
+                p_sale_out = base_movs.filter(Product=prod, TransactionType='VAN_SALE').aggregate(s=Sum('OutQty'))['s'] or Decimal('0')
 
-            p_bal = max(Decimal('0'), p_dn_in - p_sale_out)
+            p_empty_in = SalesLine.objects.filter(Sales__in=shift_sales_qs, Product=prod).aggregate(s=Sum('EmptyQuantity'))['s'] or Decimal('0')
+            if p_empty_in == 0:
+                p_empty_in = base_movs.filter(Product=prod, TransactionType='VAN_EMPTY_RETURN').aggregate(s=Sum('InQty'))['s'] or Decimal('0')
 
-            p_empty_in = base_movs.filter(Product=prod, TransactionType='VAN_EMPTY_RETURN').aggregate(s=Sum('InQty'))['s'] or Decimal('0')
-            if p_empty_in == 0 and latest_dn:
-                p_empty_in = SalesLine.objects.filter(Sales__in=shift_sales_qs, Product=prod).aggregate(s=Sum('EmptyQuantity'))['s'] or Decimal('0')
+            if is_settled_dn:
+                unload_full = StockMovement.objects.filter(
+                    CompanyId=company_id,
+                    ReferenceId=latest_dn.DeliveryNoteId,
+                    Product=prod,
+                    TransactionType='VAN_UNLOAD_FULL'
+                ).aggregate(s=Sum('OutQty'))['s']
+                unload_empty = StockMovement.objects.filter(
+                    CompanyId=company_id,
+                    ReferenceId=latest_dn.DeliveryNoteId,
+                    Product=prod,
+                    TransactionType='VAN_UNLOAD_EMPTY'
+                ).aggregate(s=Sum('OutQty'))['s']
+                p_bal = unload_full if unload_full is not None else max(Decimal('0'), p_dn_in - p_sale_out)
+                if unload_empty is not None:
+                    p_empty_in = unload_empty
+            else:
+                p_bal = max(Decimal('0'), p_dn_in - p_sale_out)
 
             if is_cyl:
                 alloc_cyls += p_dn_in
