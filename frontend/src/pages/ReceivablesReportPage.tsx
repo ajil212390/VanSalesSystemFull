@@ -1131,7 +1131,7 @@ export const ReceivablesReportPage: React.FC = () => {
             <Skeleton height={14} width={120} radius="sm" mt={4} />
           ) : (
             <Text size="xs" c="dimmed">
-              {sales.filter((s: any) => s.Status !== 'CANCELLED').length} delivery &amp; sales bills
+              {sales.filter((s: any) => s.Status !== 'CANCELLED' && (s.IsApproved === true || s.is_approved === true || s.Status === 'COMPLETED')).length} delivery &amp; sales bills
             </Text>
           )}
         </Paper>

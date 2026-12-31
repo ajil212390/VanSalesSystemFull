@@ -594,84 +594,91 @@ export const DashboardPage: React.FC = () => {
     return filteredSales.length;
   }, [filteredSales]);
 
-  // 1. Direct collections received on approved sales (refills & packages)
-  const salesCollections = useMemo(() => {
-    return filteredSales.reduce((sum: number, s: any) => {
-      const rawPaid = Number(s.PaidAmount || 0);
-      if (rawPaid <= 0) return sum;
-      const advAdj = Number(s.advance_adjusted ?? s.AdvanceAdjusted ?? 0);
-      const cashPaidOnSale = Math.max(0, rawPaid - advAdj);
-      return sum + cashPaidOnSale;
-    }, 0);
-  }, [filteredSales]);
-
-  // Set of all sales references (both InvoiceNo and SalesNo) to prevent double counting
-  const salesRefUpperSet = useMemo(() => {
-    const set = new Set<string>();
+  // Customer Collections & Receivables (aligned with ReceivablesReportPage: full approved Payments + unallocated Sale cash paid)
+  const { totalCustomerReceipts, totalCollectionsCount } = useMemo(() => {
+    const salesRefUpperSet = new Set<string>();
     filteredSales.forEach((s: any) => {
-      if (s.InvoiceNo) set.add(String(s.InvoiceNo).trim().toUpperCase());
-      if (s.SalesNo) set.add(String(s.SalesNo).trim().toUpperCase());
+      if (s.InvoiceNo) salesRefUpperSet.add(String(s.InvoiceNo).trim().toUpperCase());
+      if (s.SalesNo) salesRefUpperSet.add(String(s.SalesNo).trim().toUpperCase());
     });
-    return set;
-  }, [filteredSales]);
 
-  // 2. Standalone Customer Receipts from Payment table (e.g. On-Account collections, office receipts, route collections)
-  // Exclude payments that were auto-generated from or allocated to sales to guarantee zero double counting
-  const standaloneCustomerReceipts = useMemo(() => {
-    return filteredCustomerReceipts.filter((p: any) => {
-      // Must be approved receipt
-      const isApproved = String(p.Status || '').trim().toUpperCase() === 'APPROVED';
-      if (!isApproved) return false;
+    const receiptsMap = new Map<number, number>();
+    const allocByCustomer = new Map<number, number>();
+    const approvedReceipts = filteredCustomerReceipts.filter(
+      (p: any) => String(p.Status || '').trim().toUpperCase() === 'APPROVED'
+    );
 
-      // If narration indicates it's an auto-generated receipt for a specific sales invoice already in sales
+    let unlinkedReceiptTotal = 0;
+    approvedReceipts.forEach((p: any) => {
+      const pId = Number(p.PartyLedgerId);
+      const amt = Number(p.Amount || 0);
+      if (pId) {
+        receiptsMap.set(pId, (receiptsMap.get(pId) || 0) + amt);
+      } else {
+        unlinkedReceiptTotal += amt;
+      }
+      (p.lines || []).forEach((l: any) => {
+        (l.allocations || []).forEach((a: any) => {
+          const aAmt = Number(a.AllocatedAmount || 0);
+          if (aAmt > 0 && pId) {
+            allocByCustomer.set(pId, (allocByCustomer.get(pId) || 0) + aAmt);
+          }
+        });
+      });
+    });
+
+    const salesPaidMap = new Map<number, number>();
+    let unlinkedSalesPaid = 0;
+    let paidSalesCount = 0;
+    filteredSales.forEach((s: any) => {
+      const rawPaid = Number(s.PaidAmount || 0);
+      const advAdj = Number(s.advance_adjusted ?? s.AdvanceAdjusted ?? 0);
+      const cashPaid = Math.max(0, rawPaid - advAdj);
+      if (cashPaid <= 0) return;
+      paidSalesCount += 1;
+      const cId = Number(s.CustomerLedger);
+      if (cId) {
+        salesPaidMap.set(cId, (salesPaidMap.get(cId) || 0) + cashPaid);
+      } else {
+        unlinkedSalesPaid += cashPaid;
+      }
+    });
+
+    const allCustomerIds = new Set<number>([...receiptsMap.keys(), ...salesPaidMap.keys()]);
+    let totalReceived = unlinkedReceiptTotal + unlinkedSalesPaid;
+    allCustomerIds.forEach((cId) => {
+      const directReceipts = receiptsMap.get(cId) || 0;
+      const rawSalesPaid = salesPaidMap.get(cId) || 0;
+      const allocatedFromReceipts = allocByCustomer.get(cId) || 0;
+      const netCounterPaid = Math.max(0, rawSalesPaid - allocatedFromReceipts);
+      totalReceived += directReceipts + netCounterPaid;
+    });
+
+    const standaloneCount = approvedReceipts.filter((p: any) => {
       const narr = String(p.Narration || '').toLowerCase();
       if (narr.includes('sales receipt for') || narr.includes('receipt for sales')) {
         for (const ref of salesRefUpperSet) {
           if (ref && narr.includes(ref.toLowerCase())) return false;
         }
       }
-
-      // If linked against sales bills present in sales
       const againstBills = Array.isArray(p.against_bills) ? p.against_bills : [];
       if (againstBills.some((b: string) => salesRefUpperSet.has(String(b).trim().toUpperCase()))) {
         return false;
       }
-
-      // If lines have billwise allocation to any known sales bill in sales
       const hasSaleAllocation = (p.lines || []).some((l: any) =>
         (l.allocations || []).some((a: any) => {
           if (!a.BillReference) return false;
-          const ref = String(a.BillReference).trim().toUpperCase();
-          return salesRefUpperSet.has(ref);
+          return salesRefUpperSet.has(String(a.BillReference).trim().toUpperCase());
         })
       );
-      if (hasSaleAllocation) return false;
-
-      return true;
-    });
-  }, [filteredCustomerReceipts, salesRefUpperSet]);
-
-  const standaloneReceiptsTotal = useMemo(() => {
-    return standaloneCustomerReceipts.reduce((sum: number, p: any) => sum + Number(p.Amount || 0), 0);
-  }, [standaloneCustomerReceipts]);
-
-  // Direct collections received on sales invoices (Cash, UPI, etc.)
-  const salesWithPaidCount = useMemo(() => {
-    return filteredSales.filter((s: any) => {
-      const rawPaid = Number(s.PaidAmount || 0);
-      const advAdj = Number(s.advance_adjusted ?? s.AdvanceAdjusted ?? 0);
-      return (rawPaid - advAdj) > 0;
+      return !hasSaleAllocation;
     }).length;
-  }, [filteredSales]);
 
-  // Total Customer Collections = Collections on Sales + Standalone Receipts (Guaranteed Zero Double Counting)
-  const totalCustomerReceipts = useMemo(() => {
-    return salesCollections + standaloneReceiptsTotal;
-  }, [salesCollections, standaloneReceiptsTotal]);
-
-  const totalCollectionsCount = useMemo(() => {
-    return salesWithPaidCount + standaloneCustomerReceipts.length;
-  }, [salesWithPaidCount, standaloneCustomerReceipts]);
+    return {
+      totalCustomerReceipts: totalReceived,
+      totalCollectionsCount: paidSalesCount + standaloneCount,
+    };
+  }, [filteredCustomerReceipts, filteredSales]);
 
   const receivableBalance = totalCustomerOpeningReceivable + totalSales - totalCustomerReceipts;
 
