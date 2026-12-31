@@ -67,6 +67,39 @@ from core.serializers import (
 from core.permissions import HasModulePermission, MODULE_COMPANY
 
 
+def _split_sales_cash_bank(sales_iterable):
+    """Sums actual PaidAmount into (cash_total, bank_total) across Cash, Split, and any Bank/UPI/PaymentGroup."""
+    c_total = 0.0
+    b_total = 0.0
+    for s in sales_iterable:
+        paid = float(s.PaidAmount if s.PaidAmount is not None else 0)
+        if paid <= 0:
+            continue
+        pm = (s.PaymentMethod or 'CASH').strip().upper()
+        if pm == 'SPLIT':
+            c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
+            u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
+            c_val = float(c_m.group(1).replace(',', '')) if c_m else 0.0
+            u_val = float(u_m.group(1).replace(',', '')) if u_m else 0.0
+            if c_val <= 0 and u_val <= 0:
+                c_val = paid
+            elif c_val > 0 and u_val <= 0 and paid > c_val:
+                u_val = paid - c_val
+            elif u_val > 0 and c_val <= 0 and paid > u_val:
+                c_val = paid - u_val
+            elif (c_val + u_val) > 0 and abs((c_val + u_val) - paid) > 0.01:
+                scale = paid / (c_val + u_val)
+                c_val *= scale
+                u_val *= scale
+            c_total += c_val
+            b_total += u_val
+        elif 'CASH' in pm:
+            c_total += paid
+        else:
+            b_total += paid
+    return c_total, b_total
+
+
 def safe_sync_sequence(table_name, pk_col):
     """
     Safely adjusts PostgreSQL sequence to MAX(pk_col) using an isolated savepoint.
@@ -1092,34 +1125,7 @@ class RouteViewSet(viewsets.ModelViewSet):
         return_qty = float(shift_sales_qs.aggregate(s=Sum('TotalEmptyQty'))['s'] or 0)
         total_sales_count = shift_sales_qs.count()
 
-        cash_collection = float(
-            shift_sales_qs.filter(PaymentMethod__iexact='Cash').aggregate(s=Sum('PaidAmount'))['s'] or 0
-        )
-        bank_collection = float(
-            shift_sales_qs.filter(
-                Q(PaymentMethod__icontains='Bank')
-                | Q(PaymentMethod__icontains='UPI')
-                | Q(PaymentMethod__icontains='Online')
-                | Q(PaymentMethod__icontains='Card')
-                | Q(PaymentMethod__icontains='Digital')
-                | Q(PaymentMethod__icontains='Cheque')
-            ).aggregate(s=Sum('PaidAmount'))['s'] or 0
-        )
-
-        for ss in shift_sales_qs.filter(PaymentMethod__iexact='SPLIT'):
-            c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', ss.Notes or '', re.IGNORECASE)
-            u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', ss.Notes or '', re.IGNORECASE)
-            c_val = float(c_m.group(1).replace(',', '')) if c_m else 0.0
-            u_val = float(u_m.group(1).replace(',', '')) if u_m else 0.0
-            paid = float(ss.PaidAmount if ss.PaidAmount is not None else ss.GrandTotal or 0)
-            if c_val <= 0 and u_val <= 0:
-                c_val = paid
-            elif c_val > 0 and u_val <= 0 and paid > c_val:
-                u_val = paid - c_val
-            elif u_val > 0 and c_val <= 0 and paid > u_val:
-                c_val = paid - u_val
-            cash_collection += c_val
-            bank_collection += u_val
+        cash_collection, bank_collection = _split_sales_cash_bank(shift_sales_qs)
 
         total_collection = cash_collection + bank_collection
 
@@ -9667,23 +9673,7 @@ class ReceiptNoteViewSet(viewsets.ModelViewSet):
                         (Q(RouteTripId__isnull=True) & Q(CreatedAt__lt=next_dn.CreatedAt))
                     )
 
-                c_coll = float(sales_qs.filter(PaymentMethod__iexact='Cash').aggregate(s=Sum('PaidAmount'))['s'] or 0)
-                b_coll = float(sales_qs.filter(PaymentMethod__in=['UPI', 'Bank', 'Online', 'Card', 'Digital', 'CHEQUE', 'Cheque', 'bank', 'upi']).aggregate(s=Sum('PaidAmount'))['s'] or 0)
-
-                for ss in sales_qs.filter(PaymentMethod__iexact='SPLIT'):
-                    c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', ss.Notes or '')
-                    u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', ss.Notes or '')
-                    c_val = float(c_m.group(1).replace(',', '')) if c_m else 0.0
-                    u_val = float(u_m.group(1).replace(',', '')) if u_m else 0.0
-                    paid = float(ss.PaidAmount if ss.PaidAmount is not None else ss.GrandTotal or 0)
-                    if c_val <= 0 and u_val <= 0:
-                        c_val = paid
-                    elif c_val > 0 and u_val <= 0 and paid > c_val:
-                        u_val = paid - c_val
-                    elif u_val > 0 and c_val <= 0 and paid > u_val:
-                        c_val = paid - u_val
-                    c_coll += c_val
-                    b_coll += u_val
+                c_coll, b_coll = _split_sales_cash_bank(sales_qs)
 
                 # Include standalone route collection receipts (e.g. TREC-* cash/UPI receipts) for this shift
                 shift_sale_identifiers = set()
@@ -10812,34 +10802,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 trip_expenses_qs = trip_expenses_qs.filter(CreatedAt__lt=next_dn.CreatedAt)
 
             # Cash & Bank collections (strictly actual collected money, including split payments and custom bank/UPI group names)
-            c_coll = 0.0
-            b_coll = 0.0
-            for s in sales_qs:
-                paid = float(s.PaidAmount if s.PaidAmount is not None else 0)
-                if paid <= 0:
-                    continue
-                pm = (s.PaymentMethod or 'CASH').strip().upper()
-                if pm == 'SPLIT':
-                    c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
-                    u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
-                    c_val = float(c_m.group(1).replace(',', '')) if c_m else 0.0
-                    u_val = float(u_m.group(1).replace(',', '')) if u_m else 0.0
-                    if c_val <= 0 and u_val <= 0:
-                        c_val = paid
-                    elif c_val > 0 and u_val <= 0 and paid > c_val:
-                        u_val = paid - c_val
-                    elif u_val > 0 and c_val <= 0 and paid > u_val:
-                        c_val = paid - u_val
-                    elif (c_val + u_val) > 0 and abs((c_val + u_val) - paid) > 0.01:
-                        scale = paid / (c_val + u_val)
-                        c_val *= scale
-                        u_val *= scale
-                    c_coll += c_val
-                    b_coll += u_val
-                elif 'CASH' in pm:
-                    c_coll += paid
-                else:
-                    b_coll += paid
+            c_coll, b_coll = _split_sales_cash_bank(sales_qs)
 
             # Also include standalone route collection receipts for this shift
             # Deduplicate receipts tied directly to shift sales invoices

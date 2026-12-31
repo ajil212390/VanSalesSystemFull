@@ -5087,7 +5087,31 @@ def generate_route_trip_sheet_pdf(route, details_data, company_id=1):
     cash_coll = Decimal(str(collection.get('cash_collection', 0) or 0))
     bank_coll = Decimal(str(collection.get('bank_collection', 0) or 0))
     tot_exp = Decimal(str(expense.get('total_expense', 0) or 0))
-    net_cash = Decimal(str(expense.get('net_cash', 0) or 0))
+    cash_exp = Decimal(str(expense.get('cash_expense', 0) or 0))
+    bank_exp = Decimal(str(expense.get('bank_expense', 0) or 0))
+    net_cash = Decimal(str(expense.get('net_cash', cash_coll - cash_exp) or 0))
+    net_bank = Decimal(str(expense.get('net_bank', bank_coll - bank_exp) or 0))
+
+    net_split_tbl = Table(
+        [[
+            [
+                Paragraph("NET CASH TO HAND OVER", box_label),
+                Paragraph(f"<font size=10.5 color='#800020'><b>Rs. {net_cash:,.2f}</b></font>", box_text_bold),
+            ],
+            [
+                Paragraph("NET UPI / BANK BALANCE", box_label),
+                Paragraph(f"<font size=10.5 color='#0F172A'><b>Rs. {net_bank:,.2f}</b></font>", box_text_bold),
+            ],
+        ]],
+        colWidths=[112, 107],
+    )
+    net_split_tbl.setStyle(TableStyle([
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+    ]))
 
     right_box = [
         Paragraph("FINANCIAL SETTLEMENT", box_label),
@@ -5095,8 +5119,7 @@ def generate_route_trip_sheet_pdf(route, details_data, company_id=1):
         Paragraph(f"Total Collections: <b>Rs. {tot_coll:,.2f}</b><br/>(Cash: Rs. {cash_coll:,.2f} | Bank: Rs. {bank_coll:,.2f})", box_text),
         Paragraph(f"Total Expenses: <b>Rs. {tot_exp:,.2f}</b>", box_text),
         Spacer(1, 4),
-        Paragraph("NET CASH TO HAND OVER", box_label),
-        Paragraph(f"<font size=11 color='#800020'><b>Rs. {net_cash:,.2f}</b></font>", box_text_bold),
+        net_split_tbl,
     ]
 
     top_grid = Table([[left_box, right_box]], colWidths=[310, 235])
