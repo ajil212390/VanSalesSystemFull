@@ -149,9 +149,24 @@ export const CollectionsPage: React.FC = () => {
     const list: CollectionItem[] = [];
 
     const salesRefUpperSet = new Set<string>();
+    const salePaidByRefUpper = new Map<string, number>();
     sales.forEach((s: any) => {
-      if (s.InvoiceNo) salesRefUpperSet.add(String(s.InvoiceNo).trim().toUpperCase());
-      if (s.SalesNo) salesRefUpperSet.add(String(s.SalesNo).trim().toUpperCase());
+      if (s.Status === 'CANCELLED') return;
+      const isApproved = Boolean(s.IsApproved || s.is_approved);
+      if (!isApproved) return;
+      const rawPaid = Number(s.PaidAmount || 0);
+      const advAdj = Number(s.advance_adjusted ?? s.AdvanceAdjusted ?? 0);
+      const cashPaid = Math.max(0, rawPaid - advAdj);
+      if (s.InvoiceNo) {
+        const k = String(s.InvoiceNo).trim().toUpperCase();
+        salesRefUpperSet.add(k);
+        salePaidByRefUpper.set(k, cashPaid);
+      }
+      if (s.SalesNo) {
+        const k = String(s.SalesNo).trim().toUpperCase();
+        salesRefUpperSet.add(k);
+        salePaidByRefUpper.set(k, cashPaid);
+      }
     });
 
     sales.forEach((s: any) => {
@@ -297,30 +312,43 @@ export const CollectionsPage: React.FC = () => {
       if (!isCustomer) return;
 
       const narr = String(p.Narration || '').toLowerCase();
-      // If narration indicates it's an auto-receipt for a sale invoice already counted
+      const matchedSaleRefs = new Set<string>();
+
       if (narr.includes('sales receipt for') || narr.includes('receipt for sales')) {
         for (const ref of salesRefUpperSet) {
-          if (ref && narr.includes(ref.toLowerCase())) return;
+          if (ref && narr.includes(ref.toLowerCase())) {
+            matchedSaleRefs.add(ref);
+          }
         }
       }
 
-      // If linked against bills in sales
       const againstBills = Array.isArray(p.against_bills) ? p.against_bills : [];
-      if (againstBills.some((b: string) => salesRefUpperSet.has(String(b).trim().toUpperCase()))) {
-        return;
-      }
+      againstBills.forEach((b: string) => {
+        const ref = String(b).trim().toUpperCase();
+        if (salesRefUpperSet.has(ref)) {
+          matchedSaleRefs.add(ref);
+        }
+      });
 
-      // If lines have billwise allocation to any known sales bill in sales
-      const hasSaleAllocation = (p.lines || []).some((l: any) =>
-        (l.allocations || []).some((a: any) => {
-          if (!a.BillReference) return false;
+      (p.lines || []).forEach((l: any) => {
+        (l.allocations || []).forEach((a: any) => {
+          if (!a.BillReference) return;
           const ref = String(a.BillReference).trim().toUpperCase();
-          return salesRefUpperSet.has(ref);
-        })
-      );
-      if (hasSaleAllocation) return;
+          if (salesRefUpperSet.has(ref)) {
+            matchedSaleRefs.add(ref);
+          }
+        });
+      });
 
-      const amt = Number(p.Amount || 0);
+      let amt = Number(p.Amount || 0);
+      if (matchedSaleRefs.size > 0) {
+        let alreadyCountedOnSales = 0;
+        matchedSaleRefs.forEach((ref) => {
+          alreadyCountedOnSales += salePaidByRefUpper.get(ref) || 0;
+        });
+        amt = Math.max(0, amt - alreadyCountedOnSales);
+        if (amt <= 0.01) return;
+      }
       if (amt <= 0) return;
 
       const pRef = String(p.voucher_no || p.PaymentNo || p.ReferenceNumber || `REC-${p.PaymentId || ''}`).trim();

@@ -627,6 +627,24 @@ export const DashboardPage: React.FC = () => {
       });
     });
 
+    const receiptCoveredRefsUpper = new Set<string>();
+    const receiptNarrationsLower: string[] = [];
+    approvedReceipts.forEach((p: any) => {
+      const narr = String(p.Narration || '').toLowerCase();
+      if (narr) receiptNarrationsLower.push(narr);
+      const againstBills = Array.isArray(p.against_bills) ? p.against_bills : [];
+      againstBills.forEach((b: string) => {
+        if (b) receiptCoveredRefsUpper.add(String(b).trim().toUpperCase());
+      });
+      (p.lines || []).forEach((l: any) => {
+        (l.allocations || []).forEach((a: any) => {
+          if (a.BillReference) {
+            receiptCoveredRefsUpper.add(String(a.BillReference).trim().toUpperCase());
+          }
+        });
+      });
+    });
+
     const salesPaidMap = new Map<number, number>();
     let unlinkedSalesPaid = 0;
     let paidSalesCount = 0;
@@ -640,7 +658,17 @@ export const DashboardPage: React.FC = () => {
       if (cId) {
         salesPaidMap.set(cId, (salesPaidMap.get(cId) || 0) + cashPaid);
       } else {
-        unlinkedSalesPaid += cashPaid;
+        const invUpper = String(s.InvoiceNo || '').trim().toUpperCase();
+        const salUpper = String(s.SalesNo || '').trim().toUpperCase();
+        const coveredByAlloc =
+          (invUpper && receiptCoveredRefsUpper.has(invUpper)) ||
+          (salUpper && receiptCoveredRefsUpper.has(salUpper));
+        const coveredByNarr =
+          (invUpper && receiptNarrationsLower.some((n) => n.includes(invUpper.toLowerCase()))) ||
+          (salUpper && receiptNarrationsLower.some((n) => n.includes(salUpper.toLowerCase())));
+        if (!coveredByAlloc && !coveredByNarr) {
+          unlinkedSalesPaid += cashPaid;
+        }
       }
     });
 
