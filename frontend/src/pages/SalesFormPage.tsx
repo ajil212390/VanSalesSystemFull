@@ -124,16 +124,30 @@ export const SalesFormPage: React.FC = () => {
         setLines(
           existingSale.lines.map((l: any) => ({
             Product: String(l.Product || l.ProductId || ''),
-            Quantity: Number(l.Quantity || 1),
+            Quantity: l.Quantity !== undefined && l.Quantity !== null ? Number(l.Quantity) : 1,
             EmptyQuantity: Number(l.EmptyQuantity || 0),
             SalesPrice: Number(l.SalesPrice || 0),
             TaxPercent: Number(l.TaxPercent || 0),
-            Total: Number(l.Total || (Number(l.Quantity || 1) * Number(l.SalesPrice || 0))),
+            Total: l.Total !== undefined && l.Total !== null ? Number(l.Total) : (Number(l.Quantity || 0) * Number(l.SalesPrice || 0)),
           }))
         );
       }
     }
   }, [existingSale]);
+
+  const isEmptyReturnEdit = Boolean(
+    isEditing &&
+    (
+      (invoiceNo || existingSale?.InvoiceNo || existingSale?.SalesNo || '').toUpperCase().startsWith('EMTRTN') ||
+      (
+        existingSale &&
+        Number(existingSale.GrandTotal || 0) === 0 &&
+        Array.isArray(existingSale.lines) &&
+        existingSale.lines.length > 0 &&
+        existingSale.lines.every((l: any) => Number(l.Quantity || 0) === 0)
+      )
+    )
+  );
 
   // 1. Fetch Routes (to select Point of Sale, defaults to Office Sale Point)
   const { data: routes = EMPTY_LIST } = useQuery<any[]>({
@@ -624,6 +638,35 @@ export const SalesFormPage: React.FC = () => {
       return;
     }
 
+    if (isEmptyReturnEdit) {
+      const validLines = lines.filter((l) => l.Product);
+      const emptyTotal = validLines.reduce((acc, l) => acc + Number(l.EmptyQuantity || 0), 0);
+      const payload = {
+        SalesDate: salesDate,
+        RouteId: routeId ? Number(routeId) : 1,
+        godown_id: Number(godownId) || 1,
+        CustomerLedger: customerId ? Number(customerId) : null,
+        PaymentMethod: 'CASH',
+        advance_to_adjust: 0,
+        PaidNow: 0,
+        PaidAmount: 0,
+        Notes: notes.trim(),
+        TotalEmptyQty: emptyTotal,
+        GrandTotal: 0,
+        lines: validLines.map((l) => ({
+          Product: Number(l.Product),
+          Quantity: 0,
+          EmptyQuantity: Number(l.EmptyQuantity || 0),
+          SalesPrice: 0,
+          TaxPercent: 0,
+          Total: 0,
+        })),
+      };
+      setPendingPayload(payload);
+      setConfirmModalOpened(true);
+      return;
+    }
+
     const cashVal = Number(splitCashAmount || 0);
     const upiVal = Number(splitUpiAmount || 0);
     const splitTotal = cashVal + upiVal;
@@ -700,12 +743,18 @@ export const SalesFormPage: React.FC = () => {
               </Button>
             </Group>
             <Title order={2} style={{ color: '#800020', fontWeight: 800, fontSize: 24, letterSpacing: '-0.02em' }}>
-              {isEditing ? `Edit Sale Invoice — ${invoiceNo || `#${id}`}` : 'New Sale Invoice'}
+              {isEmptyReturnEdit
+                ? `Edit Empty Return — ${invoiceNo || `#${id}`}`
+                : isEditing
+                  ? `Edit Sale Invoice — ${invoiceNo || `#${id}`}`
+                  : 'New Sale Invoice'}
             </Title>
             <Text size="xs" c="dimmed" mt={2}>
-              {isEditing
-                ? 'Modify customer, line items, rates, taxes, and payment settlements'
-                : 'Generate direct office sale or route vehicle invoice with official GST calculation'}
+              {isEmptyReturnEdit
+                ? 'Update returned empty cylinder counts and delivery notes'
+                : isEditing
+                  ? 'Modify customer, line items, rates, taxes, and payment settlements'
+                  : 'Generate direct office sale or route vehicle invoice with official GST calculation'}
             </Text>
           </div>
         </Group>
@@ -715,7 +764,7 @@ export const SalesFormPage: React.FC = () => {
         <Stack gap="md">
           {/* ── Top Parameters Card ── */}
           <Paper p="md" radius="md" withBorder style={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0' }}>
-            <SimpleGrid cols={{ base: 1, sm: 2, md: 5 }} spacing="md">
+            <SimpleGrid cols={{ base: 1, sm: 2, md: isEmptyReturnEdit ? 4 : 5 }} spacing="md">
               <DateInputDDMMYY
                 label="Sales Date"
                 required
@@ -762,27 +811,29 @@ export const SalesFormPage: React.FC = () => {
                 required
               />
 
-              <Select
-                label="Payment Method"
-                data={[
-                  { value: 'CASH', label: 'Cash Payment' },
-                  { value: 'UPI', label: 'UPI / Bank Transfer' },
-                  { value: 'SPLIT', label: 'Split Payment (Cash + UPI)' },
-                  { value: 'CREDIT', label: 'Credit (Unpaid / On Account)' },
-                ]}
-                value={paymentMethod}
-                onChange={(val) => {
-                  if (val) {
-                    setPaymentMethod(val);
-                    if (val === 'SPLIT' && netAfterAdvance > 0) {
-                      const half = Math.round(netAfterAdvance / 2);
-                      setSplitCashAmount(half);
-                      setSplitUpiAmount(netAfterAdvance - half);
+              {!isEmptyReturnEdit && (
+                <Select
+                  label="Payment Method"
+                  data={[
+                    { value: 'CASH', label: 'Cash Payment' },
+                    { value: 'UPI', label: 'UPI / Bank Transfer' },
+                    { value: 'SPLIT', label: 'Split Payment (Cash + UPI)' },
+                    { value: 'CREDIT', label: 'Credit (Unpaid / On Account)' },
+                  ]}
+                  value={paymentMethod}
+                  onChange={(val) => {
+                    if (val) {
+                      setPaymentMethod(val);
+                      if (val === 'SPLIT' && netAfterAdvance > 0) {
+                        const half = Math.round(netAfterAdvance / 2);
+                        setSplitCashAmount(half);
+                        setSplitUpiAmount(netAfterAdvance - half);
+                      }
                     }
-                  }
-                }}
-                required
-              />
+                  }}
+                  required
+                />
+              )}
             </SimpleGrid>
 
             {paymentMethod === 'SPLIT' && (
@@ -886,31 +937,43 @@ export const SalesFormPage: React.FC = () => {
 
             <Group justify="space-between" align="center" mb="sm">
               <Text fw={700} size="sm" c="#475569" tt="uppercase" style={{ letterSpacing: '0.5px' }}>
-                Delivered Products &amp; Cylinders ({lines.length})
+                {isEmptyReturnEdit
+                  ? `Empty Cylinders Returned (${lines.length})`
+                  : `Delivered Products & Cylinders (${lines.length})`}
               </Text>
 
-              <Button
-                size="compact-sm"
-                variant="light"
-                color="burgundy"
-                leftSection={<IconPlus size={14} />}
-                onClick={handleAddLine}
-              >
-                Add Item
-              </Button>
+              {!isEmptyReturnEdit && (
+                <Button
+                  size="compact-sm"
+                  variant="light"
+                  color="burgundy"
+                  leftSection={<IconPlus size={14} />}
+                  onClick={handleAddLine}
+                >
+                  Add Item
+                </Button>
+              )}
             </Group>
 
-            <Table.ScrollContainer minWidth={700}>
+            <Table.ScrollContainer minWidth={isEmptyReturnEdit ? 420 : 700}>
               <Table verticalSpacing="xs">
                 <Table.Thead style={{ backgroundColor: '#f8fafc' }}>
                   <Table.Tr>
-                    <Table.Th style={{ fontSize: 11, width: '40%' }}>PRODUCT</Table.Th>
-                    <Table.Th style={{ fontSize: 11, textAlign: 'center', width: 90 }}>QTY</Table.Th>
-                    <Table.Th style={{ fontSize: 11, textAlign: 'center', width: 100 }}>EMPTY RET.</Table.Th>
-                    <Table.Th style={{ fontSize: 11, textAlign: 'right', width: 130 }}>PRICE (₹)</Table.Th>
-                    <Table.Th style={{ fontSize: 11, textAlign: 'right', width: 80 }}>GST %</Table.Th>
-                    <Table.Th style={{ fontSize: 11, textAlign: 'right', width: 130 }}>LINE TOTAL (₹)</Table.Th>
-                    <Table.Th style={{ width: 40 }}></Table.Th>
+                    <Table.Th style={{ fontSize: 11, width: isEmptyReturnEdit ? '70%' : '40%' }}>PRODUCT</Table.Th>
+                    {!isEmptyReturnEdit && (
+                      <Table.Th style={{ fontSize: 11, textAlign: 'center', width: 90 }}>QTY</Table.Th>
+                    )}
+                    <Table.Th style={{ fontSize: 11, textAlign: 'center', width: isEmptyReturnEdit ? 150 : 100 }}>
+                      {isEmptyReturnEdit ? 'EMPTY RETURNED' : 'EMPTY RET.'}
+                    </Table.Th>
+                    {!isEmptyReturnEdit && (
+                      <>
+                        <Table.Th style={{ fontSize: 11, textAlign: 'right', width: 130 }}>PRICE (₹)</Table.Th>
+                        <Table.Th style={{ fontSize: 11, textAlign: 'right', width: 80 }}>GST %</Table.Th>
+                        <Table.Th style={{ fontSize: 11, textAlign: 'right', width: 130 }}>LINE TOTAL (₹)</Table.Th>
+                        <Table.Th style={{ width: 40 }}></Table.Th>
+                      </>
+                    )}
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
@@ -982,15 +1045,17 @@ export const SalesFormPage: React.FC = () => {
                           rightSectionPointerEvents="none"
                         />
                       </Table.Td>
-                      <Table.Td>
-                        <NumberInput
-                          hideControls
-                          min={1}
-                          value={ln.Quantity}
-                          onChange={(val) => handleQtyChange(idx, Number(val) || 1)}
-                          size="xs"
-                        />
-                      </Table.Td>
+                      {!isEmptyReturnEdit && (
+                        <Table.Td>
+                          <NumberInput
+                            hideControls
+                            min={1}
+                            value={ln.Quantity}
+                            onChange={(val) => handleQtyChange(idx, Number(val) || 1)}
+                            size="xs"
+                          />
+                        </Table.Td>
+                      )}
                       <Table.Td>
                         <NumberInput
                           hideControls
@@ -1000,36 +1065,40 @@ export const SalesFormPage: React.FC = () => {
                           size="xs"
                         />
                       </Table.Td>
-                      <Table.Td>
-                        <NumberInput
-                          hideControls
-                          min={0}
-                          decimalScale={2}
-                          value={ln.SalesPrice}
-                          onChange={(val) => handlePriceChange(idx, Number(val) || 0)}
-                          size="xs"
-                        />
-                      </Table.Td>
-                      <Table.Td style={{ textAlign: 'right' }}>
-                        <Text size="xs" fw={600} style={{ paddingRight: 8 }}>
-                          {ln.TaxPercent}%
-                        </Text>
-                      </Table.Td>
-                      <Table.Td style={{ textAlign: 'right' }}>
-                        <Text size="sm" fw={700} style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                          ₹{ln.Total.toFixed(2)}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <ActionIcon
-                          color="red"
-                          variant="subtle"
-                          size="sm"
-                          onClick={() => handleRemoveLine(idx)}
-                        >
-                          <IconTrashX size={15} />
-                        </ActionIcon>
-                      </Table.Td>
+                      {!isEmptyReturnEdit && (
+                        <>
+                          <Table.Td>
+                            <NumberInput
+                              hideControls
+                              min={0}
+                              decimalScale={2}
+                              value={ln.SalesPrice}
+                              onChange={(val) => handlePriceChange(idx, Number(val) || 0)}
+                              size="xs"
+                            />
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text size="xs" fw={600} style={{ paddingRight: 8 }}>
+                              {ln.TaxPercent}%
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Text size="sm" fw={700} style={{ color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                              ₹{ln.Total.toFixed(2)}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <ActionIcon
+                              color="red"
+                              variant="subtle"
+                              size="sm"
+                              onClick={() => handleRemoveLine(idx)}
+                            >
+                              <IconTrashX size={15} />
+                            </ActionIcon>
+                          </Table.Td>
+                        </>
+                      )}
                     </Table.Tr>
                   ))}
                 </Table.Tbody>
@@ -1050,17 +1119,52 @@ export const SalesFormPage: React.FC = () => {
                 onChange={(e) => setNotes(e.currentTarget.value)}
               />
 
-              <NumberInput
-                hideControls
-                label="Total Empty Cylinders Collected (Shift Return)"
-                min={0}
-                value={totalEmptyQty}
-                onChange={(val) => setTotalEmptyQty(Number(val) || 0)}
-                mt="md"
-              />
+              {!isEmptyReturnEdit && (
+                <NumberInput
+                  hideControls
+                  label="Total Empty Cylinders Collected (Shift Return)"
+                  min={0}
+                  value={totalEmptyQty}
+                  onChange={(val) => setTotalEmptyQty(Number(val) || 0)}
+                  mt="md"
+                />
+              )}
             </Card>
 
-            <Paper p="md" radius="md" style={{ backgroundColor: '#fdf2f4', border: '1px solid #fce7ec' }}>
+            {isEmptyReturnEdit ? (
+              <Paper p="md" radius="md" style={{ backgroundColor: '#fdf2f4', border: '1px solid #fce7ec' }}>
+                <Stack gap="xs" justify="space-between" h="100%">
+                  <Stack gap="xs">
+                    <Group justify="space-between">
+                      <Text size="xs" c="dimmed">
+                        Total Empty Cylinders Returned:
+                      </Text>
+                      <Text size="sm" fw={800} c="#800020">
+                        {lines.filter((l) => l.Product).reduce((acc, l) => acc + Number(l.EmptyQuantity || 0), 0)} cylinder(s)
+                      </Text>
+                    </Group>
+                    <Text size="xs" c="dimmed">
+                      Empty return entry only — no billing amount, GST, or payment settlement is applied.
+                    </Text>
+                  </Stack>
+
+                  <Group justify="flex-end" mt="md" gap="sm">
+                    <Button type="button" variant="default" onClick={() => navigate('/sales')}>
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      loading={createSaleMutation.isPending || updateSaleMutation.isPending}
+                      leftSection={<IconReceipt2 size={16} />}
+                      style={{ backgroundColor: '#800020', fontWeight: 700 }}
+                    >
+                      Save Empty Return
+                    </Button>
+                  </Group>
+                </Stack>
+              </Paper>
+            ) : (
+              <Paper p="md" radius="md" style={{ backgroundColor: '#fdf2f4', border: '1px solid #fce7ec' }}>
               <Stack gap="xs">
                 <Group justify="space-between">
                   <Text size="xs" c="dimmed">
@@ -1169,6 +1273,7 @@ export const SalesFormPage: React.FC = () => {
                 </Group>
               </Stack>
             </Paper>
+            )}
           </SimpleGrid>
         </Stack>
       </form>
@@ -1186,7 +1291,11 @@ export const SalesFormPage: React.FC = () => {
           <Group gap="xs">
             <IconReceipt2 size={20} color="#800020" />
             <Text fw={700} style={{ color: '#800020', fontSize: '1rem' }}>
-              {isEditing ? 'Confirm Invoice Update' : 'Confirm Save & Generate Invoice'}
+              {isEmptyReturnEdit
+                ? 'Confirm Empty Return Update'
+                : isEditing
+                  ? 'Confirm Invoice Update'
+                  : 'Confirm Save & Generate Invoice'}
             </Text>
           </Group>
         }
@@ -1202,7 +1311,9 @@ export const SalesFormPage: React.FC = () => {
       >
         <Stack gap="md" pt="xs">
           <Text size="sm" c="#334155" style={{ lineHeight: 1.5 }}>
-            Please review the invoice summary before {isEditing ? 'updating' : 'generating'} this sale:
+            {isEmptyReturnEdit
+              ? 'Please review the empty cylinder return summary before saving:'
+              : `Please review the invoice summary before ${isEditing ? 'updating' : 'generating'} this sale:`}
           </Text>
 
           <Paper p="sm" radius="md" withBorder style={{ backgroundColor: '#fdf2f4', borderColor: '#f5c2cb' }}>
@@ -1214,28 +1325,39 @@ export const SalesFormPage: React.FC = () => {
                 </Text>
               </Group>
               <Group justify="space-between">
-                <Text size="xs" c="dimmed" fw={600}>Sales Date</Text>
+                <Text size="xs" c="dimmed" fw={600}>{isEmptyReturnEdit ? 'Return Date' : 'Sales Date'}</Text>
                 <Text size="xs" fw={700} c="#0f172a">{salesDate}</Text>
               </Group>
-              <Group justify="space-between">
-                <Text size="xs" c="dimmed" fw={600}>Items / Payment Mode</Text>
-                <Text size="xs" fw={700} c="#0f172a">
-                  {pendingPayload?.lines?.length || 0} item(s) &bull; {paymentMethod}
-                </Text>
-              </Group>
-              <Divider color="#f5c2cb" my={2} />
-              <Group justify="space-between">
-                <Text size="sm" fw={700} c="#800020">Grand Total</Text>
-                <Text size="md" fw={800} c="#800020">
-                  ₹{Number(pendingPayload?.GrandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </Text>
-              </Group>
-              <Group justify="space-between">
-                <Text size="xs" c="dimmed" fw={600}>Amount Paid</Text>
-                <Text size="xs" fw={700} c="#0f172a">
-                  ₹{Number(pendingPayload?.PaidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </Text>
-              </Group>
+              {isEmptyReturnEdit ? (
+                <Group justify="space-between">
+                  <Text size="sm" fw={700} c="#800020">Total Empty Cylinders</Text>
+                  <Text size="md" fw={800} c="#800020">
+                    {pendingPayload?.TotalEmptyQty || 0} cylinder(s)
+                  </Text>
+                </Group>
+              ) : (
+                <>
+                  <Group justify="space-between">
+                    <Text size="xs" c="dimmed" fw={600}>Items / Payment Mode</Text>
+                    <Text size="xs" fw={700} c="#0f172a">
+                      {pendingPayload?.lines?.length || 0} item(s) &bull; {paymentMethod}
+                    </Text>
+                  </Group>
+                  <Divider color="#f5c2cb" my={2} />
+                  <Group justify="space-between">
+                    <Text size="sm" fw={700} c="#800020">Grand Total</Text>
+                    <Text size="md" fw={800} c="#800020">
+                      ₹{Number(pendingPayload?.GrandTotal || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                  </Group>
+                  <Group justify="space-between">
+                    <Text size="xs" c="dimmed" fw={600}>Amount Paid</Text>
+                    <Text size="xs" fw={700} c="#0f172a">
+                      ₹{Number(pendingPayload?.PaidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                  </Group>
+                </>
+              )}
             </Stack>
           </Paper>
 

@@ -8938,7 +8938,9 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                         sale.TaxAmount = tot_tax
 
             # Re-sync StockMovement for this ticket (both when items are updated and when recalculating)
-            StockMovement.objects.filter(CompanyId=company_id, TransactionNo=sale.SalesNo).delete()
+            tx_nos = [t for t in [sale.SalesNo, sale.InvoiceNo] if t]
+            if tx_nos:
+                StockMovement.objects.filter(CompanyId=company_id, TransactionNo__in=tx_nos).delete()
             customer_name = sale.CustomerLedger.LedgerName if sale.CustomerLedger else 'Customer'
             for line in sale.lines.all():
                 if line.Quantity > 0:
@@ -8975,7 +8977,22 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                     )
 
             # 2. Correctly set PaidAmount without overwriting GrandTotal
-            if is_credit or (collected_amount == Decimal('0.00') and not is_split):
+            is_empty_return = (
+                (new_payment_method or '').strip().lower() == 'empty return'
+                or str(sale.SalesNo or '').upper().startswith('EMTRTN')
+                or str(sale.InvoiceNo or '').upper().startswith('EMTRTN')
+                or (
+                    Decimal(str(sale.GrandTotal or 0)) == Decimal('0.00')
+                    and Decimal(str(sale.TotalDeliveredQty or 0)) == Decimal('0.00')
+                    and Decimal(str(sale.TotalEmptyQty or 0)) > Decimal('0.00')
+                )
+            )
+            if is_empty_return:
+                sale.PaidAmount = Decimal('0.00')
+                sale.PaymentMethod = 'Empty Return'
+                sale.Notes = f"Empty Return | Customer: {cust_label}"
+                split_breakdown = ""
+            elif is_credit or (collected_amount == Decimal('0.00') and not is_split):
                 sale.PaidAmount = Decimal('0.00')
                 sale.PaymentMethod = 'Credit'
                 sale.Notes = f"Payment: CREDIT | Customer: {cust_label}"
@@ -13334,7 +13351,8 @@ class SalesViewSet(viewsets.ModelViewSet):
                 is_cylinder = ('cylinder' in cat_n) or ('cylinder' in p_n) or ('kg' in p_n) or ('lpg' in p_n)
                 is_service = ('service' in cat_n) or ('fitting' in p_n) or ('installation' in p_n) or ('labor' in p_n) or ('labour' in p_n) or ('connection charge' in p_n) or ('connection fee' in p_n)
 
-                qty = Decimal(str(item.get('Quantity') or item.get('qty') or 1))
+                raw_qty = item.get('Quantity') if item.get('Quantity') is not None else item.get('qty')
+                qty = Decimal(str(raw_qty if raw_qty is not None else 0))
                 empty_qty = Decimal(str(item.get('EmptyQuantity') or item.get('empty_qty') or 0))
                 raw_rate = item.get('SalesPrice') if item.get('SalesPrice') is not None else item.get('rate')
                 rate = Decimal(str(raw_rate or 0))
@@ -13431,6 +13449,8 @@ class SalesViewSet(viewsets.ModelViewSet):
                         Narration=f"Empty cylinder returned on sale #{sale.SalesNo} | From {customer.LedgerName if customer else 'Customer'}"
                     )
 
+            if tot_empty == Decimal('0'):
+                tot_empty = Decimal(str(data.get('TotalEmptyQty') or 0))
             custom_total = Decimal(str(data.get('GrandTotal') or 0))
             sale.GrandTotal = custom_total if custom_total > 0 else tot_gross
             sale.SubTotal = tot_taxable
@@ -13712,7 +13732,7 @@ class SalesViewSet(viewsets.ModelViewSet):
 
             # 2. Recreate lines & calculate gross, tax, delivered qty
             tot_deliv = Decimal('0')
-            tot_empty = Decimal(str(data.get('TotalEmptyQty') or instance.TotalEmptyQty or 0))
+            tot_empty = Decimal('0')
             tot_taxable = Decimal('0')
             tot_cgst = Decimal('0')
             tot_sgst = Decimal('0')
@@ -13726,7 +13746,8 @@ class SalesViewSet(viewsets.ModelViewSet):
                 prod = Product.objects.filter(ProductId=p_id).first() if p_id else None
                 if not prod:
                     continue
-                qty = Decimal(str(item.get('Quantity') or item.get('qty') or 1))
+                raw_qty = item.get('Quantity') if item.get('Quantity') is not None else item.get('qty')
+                qty = Decimal(str(raw_qty if raw_qty is not None else 0))
                 empty_qty = Decimal(str(item.get('EmptyQuantity') or item.get('empty_qty') or 0))
                 raw_rate = item.get('SalesPrice') if item.get('SalesPrice') is not None else item.get('rate')
                 rate = Decimal(str(raw_rate or 0))
@@ -13784,21 +13805,22 @@ class SalesViewSet(viewsets.ModelViewSet):
                 )
 
                 # Recreate stock movement
-                StockMovement.objects.create(
-                    CompanyId=company_id,
-                    Product=prod,
-                    Unit=prod.Unit,
-                    RouteVehicleDriverId=godown_rvd_id,
-                    TransactionType='DIRECT_SALE',
-                    ReferenceId=int(customer.LedgerId if customer else 0),
-                    TransactionNo=instance.SalesNo,
-                    TransactionDate=instance.SalesDate,
-                    InQty=Decimal('0.00'),
-                    OutQty=qty,
-                    OutCostRate=unit_taxable,
-                    OutCostAmount=line_gross,
-                    Narration=f"Sale to {customer.LedgerName if customer else 'Customer'} | {pm} | Amount: {line_gross}"
-                )
+                if qty > 0:
+                    StockMovement.objects.create(
+                        CompanyId=company_id,
+                        Product=prod,
+                        Unit=prod.Unit,
+                        RouteVehicleDriverId=godown_rvd_id,
+                        TransactionType='DIRECT_SALE',
+                        ReferenceId=int(customer.LedgerId if customer else 0),
+                        TransactionNo=instance.SalesNo,
+                        TransactionDate=instance.SalesDate,
+                        InQty=Decimal('0.00'),
+                        OutQty=qty,
+                        OutCostRate=unit_taxable,
+                        OutCostAmount=line_gross,
+                        Narration=f"Sale to {customer.LedgerName if customer else 'Customer'} | {pm} | Amount: {line_gross}"
+                    )
                 if empty_qty > 0:
                     StockMovement.objects.create(
                         CompanyId=company_id,
@@ -13816,6 +13838,8 @@ class SalesViewSet(viewsets.ModelViewSet):
                         Narration=f"Empty cylinder returned on sale #{instance.SalesNo}"
                     )
 
+            if tot_empty == Decimal('0'):
+                tot_empty = Decimal(str(data.get('TotalEmptyQty') or 0))
             custom_total = Decimal(str(data.get('GrandTotal') or 0))
             instance.GrandTotal = custom_total if custom_total > 0 else tot_gross
             instance.SubTotal = tot_taxable

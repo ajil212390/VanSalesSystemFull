@@ -1505,7 +1505,7 @@ class AppState extends ChangeNotifier {
     } else if (pmLower.contains('upi') || pmLower.contains('bank') || pmLower.contains('online')) {
       finalCashAmt = 0.0;
       finalUpiAmt = newAmount;
-    } else if (pmLower == 'credit') {
+    } else if (pmLower == 'credit' || pmLower == 'empty return') {
       finalCashAmt = 0.0;
       finalUpiAmt = 0.0;
     } else if (pmLower == 'split') {
@@ -1583,7 +1583,7 @@ class AppState extends ChangeNotifier {
     } else if (pmLower.contains('upi') || pmLower.contains('bank') || pmLower.contains('online')) {
       finalCashAmt = 0.0;
       finalUpiAmt = newAmount;
-    } else if (pmLower == 'credit') {
+    } else if (pmLower == 'credit' || pmLower == 'empty return') {
       finalCashAmt = 0.0;
       finalUpiAmt = 0.0;
     } else if (pmLower == 'split') {

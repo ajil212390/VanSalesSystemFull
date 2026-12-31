@@ -1481,6 +1481,13 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
     }
 
     final itemsList = editedItemsMap.values.toList();
+    final isEmptyReturn = order.ticketId.startsWith('EMTRTN-') ||
+        order.paymentMethod.toLowerCase() == 'empty return' ||
+        (order.items.isNotEmpty &&
+            order.totalCylinders == 0 &&
+            order.totalEmpties > 0 &&
+            order.amount == 0 &&
+            order.billTotal == 0);
 
     final initialMethod = order.paymentMethod.isNotEmpty ? order.paymentMethod : 'Cash';
     String selectedMethod = 'Cash';
@@ -1555,7 +1562,7 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Edit Delivery Sale',
+                        isEmptyReturn ? 'Edit Empty Return' : 'Edit Delivery Sale',
                         style: GoogleFonts.inter(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,
@@ -1610,7 +1617,7 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                             const Icon(Icons.propane_tank_rounded, size: 16, color: Color(0xFF800020)),
                             const SizedBox(width: 6),
                             Text(
-                              'CYLINDERS TO DELIVER',
+                              isEmptyReturn ? 'EMPTY CYLINDERS RETURNED' : 'CYLINDERS TO DELIVER',
                               style: GoogleFonts.inter(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w800,
@@ -1633,7 +1640,7 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                           child: Row(
                             children: [
                               Expanded(
-                                flex: 3,
+                                flex: isEmptyReturn ? 5 : 3,
                                 child: Text(
                                   'Weight',
                                   style: GoogleFonts.inter(
@@ -1643,20 +1650,21 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                                   ),
                                 ),
                               ),
-                              Expanded(
-                                flex: 4,
-                                child: Text(
-                                  'Filled',
-                                  textAlign: TextAlign.center,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: const Color(0xFF800020),
+                              if (!isEmptyReturn)
+                                Expanded(
+                                  flex: 4,
+                                  child: Text(
+                                    'Filled',
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF800020),
+                                    ),
                                   ),
                                 ),
-                              ),
                               Expanded(
-                                flex: 4,
+                                flex: isEmptyReturn ? 5 : 4,
                                 child: Text(
                                   'Empty Return',
                                   textAlign: TextAlign.center,
@@ -1688,7 +1696,7 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                               children: [
                                 // Weight Column
                                 Expanded(
-                                  flex: 3,
+                                  flex: isEmptyReturn ? 5 : 3,
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
@@ -1712,50 +1720,53 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(height: 3),
-                                      Padding(
-                                        padding: const EdgeInsets.only(left: 2),
-                                        child: Text(
-                                          '₹${cyl.price.toStringAsFixed(0)}',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: const Color(0xFF64748B),
+                                      if (!isEmptyReturn) ...[
+                                        const SizedBox(height: 3),
+                                        Padding(
+                                          padding: const EdgeInsets.only(left: 2),
+                                          child: Text(
+                                            '₹${cyl.price.toStringAsFixed(0)}',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: const Color(0xFF64748B),
+                                            ),
                                           ),
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                 ),
 
                                 // Filled Stepper Pill [- QTY +]
-                                Expanded(
-                                  flex: 4,
-                                  child: Center(
-                                    child: _buildStepperPill(
-                                      qty: it.deliveryQty,
-                                      canDecrease: it.deliveryQty > 0,
-                                      canIncrease: true,
-                                      activeColor: const Color(0xFF800020),
-                                      onDecrease: () {
-                                        if (it.deliveryQty > 0) {
+                                if (!isEmptyReturn)
+                                  Expanded(
+                                    flex: 4,
+                                    child: Center(
+                                      child: _buildStepperPill(
+                                        qty: it.deliveryQty,
+                                        canDecrease: it.deliveryQty > 0,
+                                        canIncrease: true,
+                                        activeColor: const Color(0xFF800020),
+                                        onDecrease: () {
+                                          if (it.deliveryQty > 0) {
+                                            setModalState(() {
+                                              it.deliveryQty--;
+                                            });
+                                          }
+                                        },
+                                        onIncrease: () {
                                           setModalState(() {
-                                            it.deliveryQty--;
+                                            it.deliveryQty++;
                                           });
-                                        }
-                                      },
-                                      onIncrease: () {
-                                        setModalState(() {
-                                          it.deliveryQty++;
-                                        });
-                                      },
+                                        },
+                                      ),
                                     ),
                                   ),
-                                ),
 
                                 // Empty Return Stepper Pill [- QTY +]
                                 Expanded(
-                                  flex: 4,
+                                  flex: isEmptyReturn ? 5 : 4,
                                   child: Center(
                                     child: _buildStepperPill(
                                       qty: it.emptyReturnQty,
@@ -1787,8 +1798,8 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
 
                   const SizedBox(height: 16),
 
-                  // Collected Amount Card (hidden when Split is selected, since Cash + Bank defines total)
-                  if (selectedMethod.toLowerCase() != 'split') ...[
+                  // Collected Amount Card (hidden for Empty Return and when Split is selected)
+                  if (!isEmptyReturn && selectedMethod.toLowerCase() != 'split') ...[
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
@@ -1874,7 +1885,8 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                     const SizedBox(height: 14),
                   ],
 
-                  // Payment method selector: Cash, UPI, Split, Credit
+                  // Payment method selector: Cash, UPI, Split, Credit (hidden for Empty Return)
+                  if (!isEmptyReturn)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
@@ -2086,6 +2098,37 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                           onPressed: isSaving
                               ? null
                               : () async {
+                                  if (isEmptyReturn) {
+                                    final emptyItems = itemsList.where((it) => it.emptyReturnQty > 0).toList();
+                                    if (emptyItems.isEmpty) {
+                                      AppToast.warning(context, 'At least 1 empty cylinder must be returned.');
+                                      return;
+                                    }
+                                    for (final it in emptyItems) {
+                                      it.deliveryQty = 0;
+                                    }
+                                    setModalState(() => isSaving = true);
+                                    final ok = await state.updateOrderWithItems(
+                                      ticketId: order.ticketId,
+                                      newAmount: 0,
+                                      newPaymentMethod: 'Empty Return',
+                                      updatedItems: emptyItems,
+                                      cashAmount: 0,
+                                      upiAmount: 0,
+                                    );
+                                    await InvoiceHelper.invalidateCachedPdf(order.ticketId);
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (context.mounted) {
+                                      if (ok) {
+                                        final totEmpties = emptyItems.fold<int>(0, (s, it) => s + it.emptyReturnQty);
+                                        AppToast.success(context, 'Empty return updated ($totEmpties cylinder${totEmpties == 1 ? '' : 's'})');
+                                      } else {
+                                        AppToast.error(context, 'Failed to update empty return on server');
+                                      }
+                                    }
+                                    return;
+                                  }
+
                                   final activeDeliveryItems = itemsList.where((it) => it.deliveryQty > 0 || it.emptyReturnQty > 0).toList();
                                   final isPureReceipt = order.items.isEmpty || order.ticketId.startsWith('RCPT-') || order.ticketId.startsWith('TREC-');
                                   if (!isPureReceipt && activeDeliveryItems.isEmpty) {
@@ -2166,7 +2209,10 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                                     Text('Updating & Syncing...', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
                                   ],
                                 )
-                              : Text('Save & Regenerate PDF', style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                              : Text(
+                                  isEmptyReturn ? 'Save Empty Return' : 'Save & Regenerate PDF',
+                                  style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                ),
                         ),
                       ),
                     ],
