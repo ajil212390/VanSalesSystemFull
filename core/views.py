@@ -10726,6 +10726,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
         user = request.user
         user_godown_id = getattr(user, 'GodownId', None)
         user_role = getattr(user.UserRole, 'RoleName', '') if hasattr(user, 'UserRole') and user.UserRole else ''
+        dn_id_filter = kwargs.get('dn_id')
 
         dn_qs = DeliveryNote.objects.filter(
             CompanyId=company_id,
@@ -10733,7 +10734,9 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
         ).exclude(
             Q(DeliveryNoteNo__startswith='TDN-') | Q(Remarks__startswith='Transfer Outward')
         )
-        if user_godown_id and user_role not in ('Administrator',):
+        if dn_id_filter:
+            dn_qs = dn_qs.filter(DeliveryNoteId=dn_id_filter)
+        elif user_godown_id and user_role not in ('Administrator',):
             dn_qs = dn_qs.filter(Q(GodownId=user_godown_id) | Q(CreatedById=getattr(user, 'UserId', None)))
         dn_qs = dn_qs.select_related(
             'RouteVehicleDriver__Vehicle', 'RouteVehicleDriver__Driver', 'RouteVehicleDriver__Route'
@@ -10808,24 +10811,35 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             if next_dn and next_dn.CreatedAt:
                 trip_expenses_qs = trip_expenses_qs.filter(CreatedAt__lt=next_dn.CreatedAt)
 
-            # Cash & Bank collections (strictly actual collected money, including split payments and excluding credit sales)
-            c_coll = float(sales_qs.filter(PaymentMethod__iexact='Cash').aggregate(s=Sum('PaidAmount'))['s'] or 0)
-            b_coll = float(sales_qs.filter(PaymentMethod__in=['UPI', 'Bank', 'Online', 'Card', 'Digital', 'CHEQUE', 'Cheque', 'bank', 'upi']).aggregate(s=Sum('PaidAmount'))['s'] or 0)
-
-            for ss in sales_qs.filter(PaymentMethod__iexact='SPLIT'):
-                c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', ss.Notes or '')
-                u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', ss.Notes or '')
-                c_val = float(c_m.group(1).replace(',', '')) if c_m else 0.0
-                u_val = float(u_m.group(1).replace(',', '')) if u_m else 0.0
-                paid = float(ss.PaidAmount if ss.PaidAmount is not None else ss.GrandTotal or 0)
-                if c_val <= 0 and u_val <= 0:
-                    c_val = paid
-                elif c_val > 0 and u_val <= 0 and paid > c_val:
-                    u_val = paid - c_val
-                elif u_val > 0 and c_val <= 0 and paid > u_val:
-                    c_val = paid - u_val
-                c_coll += c_val
-                b_coll += u_val
+            # Cash & Bank collections (strictly actual collected money, including split payments and custom bank/UPI group names)
+            c_coll = 0.0
+            b_coll = 0.0
+            for s in sales_qs:
+                paid = float(s.PaidAmount if s.PaidAmount is not None else 0)
+                if paid <= 0:
+                    continue
+                pm = (s.PaymentMethod or 'CASH').strip().upper()
+                if pm == 'SPLIT':
+                    c_m = re.search(r'Cash:\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
+                    u_m = re.search(r'(?:UPI|Bank|Online):\s*[₹Rs\.]*\s*([\d,]+\.?\d*)', s.Notes or '', re.IGNORECASE)
+                    c_val = float(c_m.group(1).replace(',', '')) if c_m else 0.0
+                    u_val = float(u_m.group(1).replace(',', '')) if u_m else 0.0
+                    if c_val <= 0 and u_val <= 0:
+                        c_val = paid
+                    elif c_val > 0 and u_val <= 0 and paid > c_val:
+                        u_val = paid - c_val
+                    elif u_val > 0 and c_val <= 0 and paid > u_val:
+                        c_val = paid - u_val
+                    elif (c_val + u_val) > 0 and abs((c_val + u_val) - paid) > 0.01:
+                        scale = paid / (c_val + u_val)
+                        c_val *= scale
+                        u_val *= scale
+                    c_coll += c_val
+                    b_coll += u_val
+                elif 'CASH' in pm:
+                    c_coll += paid
+                else:
+                    b_coll += paid
 
             # Also include standalone route collection receipts for this shift
             # Deduplicate receipts tied directly to shift sales invoices
@@ -11021,7 +11035,7 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 source_godown = next((g for g in godowns if g.IsCentral), None) or (godowns[0] if godowns else None)
 
             sales_data = []
-            for s in sales_qs.select_related('CustomerLedger').prefetch_related('edit_history'):
+            for s in sales_qs.select_related('CustomerLedger').prefetch_related('edit_history', 'lines__Product'):
                 clean_edits = sanitize_sale_edit_history(s.edit_history.all().order_by('EditId'), s.GrandTotal)
                 edits = [{
                     'EditId': eh.EditId,
@@ -11065,6 +11079,16 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                     'TotalEmptyQty': float(s.TotalEmptyQty or 0),
                     'delivered_qty': float(s.TotalDeliveredQty or 0),
                     'empty_returned': float(s.TotalEmptyQty or 0),
+                    'time': s.CreatedAt.strftime('%I:%M %p') if getattr(s, 'CreatedAt', None) else '',
+                    'created_at': s.CreatedAt.isoformat() if getattr(s, 'CreatedAt', None) else '',
+                    'lines': [
+                        {
+                            'product_name': ln.ProductName or (ln.Product.ProductName if ln.Product else ''),
+                            'quantity': float(ln.Quantity or 0),
+                            'empty_quantity': float(ln.EmptyQuantity or 0),
+                        }
+                        for ln in s.lines.all()
+                    ],
                     'edit_history': edits,
                 })
 
@@ -12409,14 +12433,85 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Shift trip record not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         route = alloc.Route
-        rv = RouteViewSet()
-        rv.request = request
-        rv.format_kwarg = None
-        rv.kwargs = {'pk': str(route.RouteId)}
+        dn_id = dn.DeliveryNoteId
+        shift_resp = self.list(request, dn_id=dn_id)
+        shift_list = shift_resp.data if isinstance(shift_resp.data, list) else []
+        shift = shift_list[0] if shift_list else None
 
-        dn_id = dn.DeliveryNoteId if dn else None
-        live_resp = rv.live_details(request, pk=route.RouteId, delivery_note_id=dn_id)
-        details_data = live_resp.data
+        if shift:
+            pdf_products = []
+            for pl in (shift.get('lines') or []):
+                loaded_q = float(pl.get('LoadedQty') or 0)
+                deliv_q = float(pl.get('DeliveredQty') or 0)
+                bal_q = float(pl.get('FilledQty') or 0)
+                emp_q = float(pl.get('EmptyQty') or 0)
+                pdf_products.append({
+                    'ProductId': pl.get('Product'),
+                    'ProductName': pl.get('product_name') or 'Product',
+                    'ProductCode': pl.get('product_code') or '—',
+                    'AllocatedQty': loaded_q,
+                    'DeliveredQty': deliv_q,
+                    'BalanceQty': bal_q,
+                    'EmptyQty': emp_q,
+                    'Qty': bal_q + emp_q,
+                })
+
+            pdf_sales = []
+            for s_item in (shift.get('sales') or []):
+                pdf_sales.append({
+                    'sales_no': s_item.get('InvoiceNo') or s_item.get('ReceiptNo') or '—',
+                    'invoice_no': s_item.get('InvoiceNo') or s_item.get('ReceiptNo') or '—',
+                    'customer_name': s_item.get('CustomerName') or 'Customer',
+                    'payment_method': s_item.get('PaymentMethod') or 'Cash',
+                    'grand_total': float(s_item.get('GrandTotal') or 0),
+                    'amount_paid': float(s_item.get('PaidAmount') or 0),
+                    'amount': float(s_item.get('PaidAmount') or 0),
+                    'time': s_item.get('time') or '',
+                    'lines': s_item.get('lines') or [],
+                    'is_receipt': s_item.get('SalesId') is None,
+                })
+            for adj in (shift.get('adjustments') or []):
+                pdf_sales.append({
+                    'sales_no': adj.get('ReceiptNo') or f"REC-{adj.get('PaymentId')}",
+                    'invoice_no': adj.get('ReceiptNo') or f"REC-{adj.get('PaymentId')}",
+                    'customer_name': f"{adj.get('CustomerName') or 'Customer'} (Adj)",
+                    'payment_method': adj.get('PaymentMethod') or 'Cash',
+                    'grand_total': 0.0,
+                    'amount_paid': float(adj.get('Amount') or 0),
+                    'amount': float(adj.get('Amount') or 0),
+                    'time': '',
+                    'lines': [],
+                    'is_receipt': True,
+                })
+
+            details_data = {
+                'route_id': route.RouteId,
+                'route_name': route.RouteName,
+                'vehicle': {'vehicle_number': shift.get('vehicle_number') or 'Not Assigned'},
+                'driver': {'name': shift.get('driver_name') or 'Not Assigned'},
+                'status': shift.get('Status') or 'SETTLED',
+                'products': pdf_products,
+                'collection': {
+                    'total_collection': float(shift.get('gross_amount') or 0),
+                    'cash_collection': float(shift.get('cash_amount') or 0),
+                    'bank_collection': float(shift.get('bank_amount') or 0),
+                },
+                'expense': {
+                    'total_expense': float(shift.get('trip_expenses') or 0),
+                    'cash_expense': float(shift.get('cash_expense') or 0),
+                    'bank_expense': float(shift.get('bank_expense') or 0),
+                    'net_cash': float(shift.get('net_cash') or 0),
+                    'net_bank': float(shift.get('net_bank') or 0),
+                },
+                'recent_sales': pdf_sales,
+            }
+        else:
+            rv = RouteViewSet()
+            rv.request = request
+            rv.format_kwarg = None
+            rv.kwargs = {'pk': str(route.RouteId)}
+            live_resp = rv.live_details(request, pk=route.RouteId, delivery_note_id=dn_id)
+            details_data = live_resp.data
 
         from core.invoice_generator import generate_route_trip_sheet_pdf
         pdf_bytes = generate_route_trip_sheet_pdf(route, details_data, company_id=company_id)
