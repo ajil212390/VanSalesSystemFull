@@ -638,9 +638,13 @@ export const SalesListPage: React.FC = () => {
           const cashSplit = cM ? Number(cM[1].replace(/,/g, '')) : paid / 2;
           const upiSplit = uM ? Number(uM[1].replace(/,/g, '')) : paid - cashSplit;
           const splitTot = cashSplit + upiSplit;
-          const scale = splitTot > 0 ? paid / splitTot : 1;
-          totalCash += cashSplit * scale;
-          totalBank += upiSplit * scale;
+          if (splitTot > 0) {
+            const scale = paid / splitTot;
+            totalCash += cashSplit * scale;
+            totalBank += upiSplit * scale;
+          } else {
+            totalCash += paid;
+          }
         }
       } else if (pm.includes('CASH')) {
         totalCash += paid;
