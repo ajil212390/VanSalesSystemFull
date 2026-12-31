@@ -1343,7 +1343,7 @@ class AppState extends ChangeNotifier {
         ? 0.0
         : isSplit
             ? (upiAmount ?? 0.0)
-            : ((pmLower.contains('upi') || pmLower.contains('bank')) ? (amountCollected ?? upiAmount ?? totalAmount) : 0.0);
+            : (!pmLower.contains('cash') && pmLower != 'n/a' ? (amountCollected ?? upiAmount ?? totalAmount) : 0.0);
     final double effCollected = isCredit
         ? 0.0
         : isSplit
@@ -1778,7 +1778,7 @@ class AppState extends ChangeNotifier {
         }
         if (pm == 'split') {
           return sum + (o.cashAmount ?? 0.0);
-        } else if (pm == 'cash' || (o.cashAmount != null && o.cashAmount! > 0) || (!pm.contains('upi') && !pm.contains('bank') && !pm.contains('online') && o.amount > 0)) {
+        } else if (pm.contains('cash') || (o.cashAmount != null && o.cashAmount! > 0)) {
           return sum + (o.cashAmount != null && o.cashAmount! > 0 ? o.cashAmount! : o.amount);
         }
         return sum;
@@ -1792,7 +1792,7 @@ class AppState extends ChangeNotifier {
         }
         if (pm == 'split') {
           return sum + (o.upiAmount ?? 0.0);
-        } else if (pm.contains('upi') || pm.contains('bank') || pm.contains('online') || (o.upiAmount != null && o.upiAmount! > 0)) {
+        } else if (!pm.contains('cash') || (o.upiAmount != null && o.upiAmount! > 0)) {
           return sum + (o.upiAmount != null && o.upiAmount! > 0 ? o.upiAmount! : o.amount);
         }
         return sum;

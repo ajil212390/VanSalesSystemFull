@@ -41,8 +41,8 @@ class MainActivity : FlutterActivity() {
                         val isBiz = isPackageInstalled("com.whatsapp.w4b", pm)
 
                         val targetPackage = when {
-                            isWp -> "com.whatsapp"
                             isBiz -> "com.whatsapp.w4b"
+                            isWp -> "com.whatsapp"
                             else -> null
                         }
 
@@ -104,9 +104,21 @@ class MainActivity : FlutterActivity() {
                     }
 
                     try {
+                        val pm = packageManager
+                        val isBiz = isPackageInstalled("com.whatsapp.w4b", pm)
+                        val isWp = isPackageInstalled("com.whatsapp", pm)
+                        val targetPackage = when {
+                            isBiz -> "com.whatsapp.w4b"
+                            isWp -> "com.whatsapp"
+                            else -> null
+                        }
+
                         val encodedText = Uri.encode(text)
                         val wpUri = Uri.parse("https://api.whatsapp.com/send?phone=$formattedPhone&text=$encodedText")
                         val intent = Intent(Intent.ACTION_VIEW, wpUri).apply {
+                            if (targetPackage != null) {
+                                setPackage(targetPackage)
+                            }
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         startActivity(intent)
