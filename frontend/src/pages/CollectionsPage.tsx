@@ -330,12 +330,14 @@ export const CollectionsPage: React.FC = () => {
         }
       });
 
+      let allocOnMatchedSales = 0;
       (p.lines || []).forEach((l: any) => {
         (l.allocations || []).forEach((a: any) => {
           if (!a.BillReference) return;
           const ref = String(a.BillReference).trim().toUpperCase();
           if (salesRefUpperSet.has(ref)) {
             matchedSaleRefs.add(ref);
+            allocOnMatchedSales += Number(a.AllocatedAmount || 0);
           }
         });
       });
@@ -346,7 +348,10 @@ export const CollectionsPage: React.FC = () => {
         matchedSaleRefs.forEach((ref) => {
           alreadyCountedOnSales += salePaidByRefUpper.get(ref) || 0;
         });
-        amt = Math.max(0, amt - alreadyCountedOnSales);
+        const deductAmt = allocOnMatchedSales > 0
+          ? Math.min(allocOnMatchedSales, alreadyCountedOnSales)
+          : alreadyCountedOnSales;
+        amt = Math.max(0, amt - deductAmt);
         if (amt <= 0.01) return;
       }
       if (amt <= 0) return;
