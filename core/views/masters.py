@@ -605,6 +605,9 @@ class RouteViewSet(viewsets.ModelViewSet):
         )
         if first_dn_sm:
             base_movs = base_movs.filter(StockMovementId__gte=first_dn_sm.StockMovementId)
+        else:
+            # Do NOT leak historical StockMovements from previous Delivery Notes when this DN has no SM row
+            base_movs = base_movs.filter(ReferenceId=latest_dn.DeliveryNoteId)
         if next_dn:
             next_dn_sm = StockMovement.objects.filter(
                 RouteVehicleDriverId=allocation_id,
