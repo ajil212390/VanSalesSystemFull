@@ -614,6 +614,22 @@ class RouteViewSet(viewsets.ModelViewSet):
             if next_dn_sm:
                 base_movs = base_movs.filter(StockMovementId__lt=next_dn_sm.StockMovementId)
 
+        # Recover shift sales if strict RouteTripId/prefix filter returned empty even though
+        # VAN_SALE / VAN_EMPTY_RETURN movements exist inside this Delivery Note's window.
+        if not shift_sales_qs.exists():
+            mov_tx_nos = {
+                t for t in base_movs.filter(
+                    TransactionType__in=['VAN_SALE', 'VAN_EMPTY_RETURN']
+                ).values_list('TransactionNo', flat=True)
+                if t
+            }
+            if mov_tx_nos:
+                shift_sales_qs = Sales.objects.filter(
+                    CompanyId=company_id
+                ).filter(
+                    Q(SalesNo__in=mov_tx_nos) | Q(InvoiceNo__in=mov_tx_nos)
+                ).exclude(Status='CANCELLED')
+
         dn_in = base_movs.filter(TransactionType='DELIVERY_NOTE').aggregate(s=Sum('InQty'))['s'] or Decimal('0')
         if dn_in == 0 and latest_dn:
             dn_in = DeliveryNoteLine.objects.filter(DeliveryNote=latest_dn).aggregate(s=Sum('Quantity'))['s'] or Decimal('0')
