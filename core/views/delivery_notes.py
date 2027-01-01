@@ -1411,12 +1411,71 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
         data = request.data
         allocation_id = data.get('allocation_id')
         customer_ledger_id = data.get('customer_ledger_id')
-        items = data.get('items', [])
+        raw_items = data.get('items')
+        if raw_items is None:
+            items = []
+        elif not isinstance(raw_items, list):
+            return Response({'success': False, 'message': 'items must be a list.'}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            items = raw_items
+        if allocation_id is not None and str(allocation_id).strip() != '':
+            try:
+                allocation_id = int(allocation_id)
+            except (ValueError, TypeError):
+                return Response({'success': False, 'message': 'Invalid allocation_id.'}, status=status.HTTP_400_BAD_REQUEST)
+        if customer_ledger_id is not None and str(customer_ledger_id).strip() != '':
+            try:
+                customer_ledger_id = int(customer_ledger_id)
+            except (ValueError, TypeError):
+                return Response({'success': False, 'message': 'Invalid customer_ledger_id.'}, status=status.HTTP_400_BAD_REQUEST)
         payment_method = data.get('payment_method', 'Cash')
-        amount_collected = Decimal(str(data.get('amount_collected') or 0))
-        cash_amount = Decimal(str(data.get('cash_amount') or 0))
-        upi_amount = Decimal(str(data.get('upi_amount') or 0))
+        try:
+            raw_amount_collected = data.get('amount_collected')
+            if raw_amount_collected is None:
+                raw_amount_collected = data.get('collected_amount')
+            amount_collected = Decimal(str(raw_amount_collected or 0))
+            cash_amount = Decimal(str(data.get('cash_amount') or 0))
+            upi_amount = Decimal(str(data.get('upi_amount') or 0))
+        except Exception:
+            return Response(
+                {'success': False, 'message': 'Invalid numeric payment amount.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if amount_collected < Decimal('0.00') or cash_amount < Decimal('0.00') or upi_amount < Decimal('0.00'):
+            return Response(
+                {'success': False, 'message': 'Payment amounts cannot be negative.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         total_collected = (cash_amount + upi_amount) if (cash_amount + upi_amount) > Decimal('0.00') else amount_collected
+
+        # Strict item-level validation (reject malformed/negative qty/empty/rate and nonexistent products)
+        for item in items:
+            try:
+                i_qty = Decimal(str(item.get('qty') or item.get('quantity') or item.get('deliveryQty') or 0))
+                i_emp = Decimal(str(item.get('empty_qty') or item.get('emptyReturnQty') or item.get('empty_quantity') or 0))
+                raw_rate = item.get('rate')
+                if raw_rate is None:
+                    raw_rate = item.get('unit_price')
+                if raw_rate is None:
+                    raw_rate = item.get('price')
+                i_rate = Decimal(str(raw_rate or 0))
+            except Exception:
+                return Response(
+                    {'success': False, 'message': 'Invalid numeric item quantity, empty quantity, or rate.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if i_qty < Decimal('0.00') or i_emp < Decimal('0.00') or i_rate < Decimal('0.00'):
+                return Response(
+                    {'success': False, 'message': 'Item quantity, empty quantity, and rate cannot be negative.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            pid = item.get('product_id') or item.get('ProductId')
+            if pid and not Product.objects.filter(ProductId=pid).exists():
+                return Response(
+                    {'success': False, 'message': f'Product ID {pid} not found.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         total_deliv_check = sum(Decimal(str(item.get('qty') or item.get('quantity') or item.get('deliveryQty') or 0)) for item in items)
         total_empty_check = sum(Decimal(str(item.get('empty_qty') or item.get('emptyReturnQty') or item.get('empty_quantity') or 0)) for item in items)
         is_empties_only = (total_deliv_check == 0 and total_empty_check > 0)
@@ -1426,6 +1485,8 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             return Response({'success': False, 'message': 'allocation_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
         if not items and not is_money_only:
             return Response({'success': False, 'message': 'At least one item or payment collection amount required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if items and total_deliv_check == 0 and total_empty_check == 0 and not is_money_only:
+            return Response({'success': False, 'message': 'At least one item must have quantity or empty quantity greater than 0.'}, status=status.HTTP_400_BAD_REQUEST)
 
         company_id = getattr(request.user, 'CompanyId', 1) or 1
         alloc = RouteVehicleDriver.objects.filter(RouteVehicleDriverId=allocation_id).select_related('Route', 'Vehicle', 'Driver').first()
@@ -1453,6 +1514,40 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 'message': 'Please select a registered customer from the list.'
             }, status=status.HTTP_400_BAD_REQUEST)
         customer_name = customer.LedgerName
+
+        # Duplicate / slow-network retry protection (idempotency by client_request_id or 30s identical match)
+        if not is_money_only:
+            from django.utils import timezone as dj_timezone
+            client_req_id = str(data.get('client_request_id') or '').strip()
+            dup_sale = None
+            if client_req_id:
+                dup_sale = Sales.objects.filter(
+                    CompanyId=company_id,
+                    Notes__contains=f"[REQ:{client_req_id}]"
+                ).exclude(Status='CANCELLED').order_by('-SalesId').first()
+            if not dup_sale:
+                cutoff = dj_timezone.now() - timedelta(seconds=30)
+                dup_sale = Sales.objects.filter(
+                    CompanyId=company_id,
+                    RouteVehicleDriver=alloc,
+                    CustomerLedger=customer,
+                    PaymentMethod__iexact=(payment_method or 'Cash'),
+                    TotalDeliveredQty=total_deliv_check,
+                    TotalEmptyQty=total_empty_check,
+                    PaidAmount=total_collected,
+                    CreatedAt__gte=cutoff,
+                ).exclude(Status='CANCELLED').order_by('-SalesId').first()
+            if dup_sale:
+                return Response({
+                    'success': True,
+                    'duplicate': True,
+                    'message': 'Duplicate submission ignored; returning existing sale.',
+                    'ticket_id': dup_sale.InvoiceNo or dup_sale.SalesNo,
+                    'sales_id': dup_sale.SalesId,
+                    'sales_no': dup_sale.SalesNo,
+                    'grand_total': float(dup_sale.GrandTotal or 0),
+                    'paid_amount': float(dup_sale.PaidAmount or 0),
+                }, status=status.HTTP_200_OK)
 
         # If transaction is purely a money collection on route (no cylinder delivery and no empty return):
         # Record purely as a Temporary Route Receipt (Payment), not a Sales invoice!
@@ -1659,6 +1754,11 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
             else:
                 paid_amount = total_gross_amount
                 sale_notes = f"Payment: {payment_method} | Customer: {customer_name}"
+
+            # Persist optional client_request_id for idempotent retry matching
+            _creq = str(data.get('client_request_id') or '').strip()
+            if _creq:
+                sale_notes = f"{sale_notes} [REQ:{_creq}]"
 
             # 2. Create Sales record with complete GST & Gross calculations
             sale = Sales.objects.create(
@@ -2474,11 +2574,44 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
         raw_paid = data.get('amount_collected') if data.get('amount_collected') is not None else data.get('paid_amount')
         if raw_paid is None and data.get('amount') is not None:
             raw_paid = data.get('amount')
-        collected_amount = Decimal(str(raw_paid or 0)) if raw_paid is not None else Decimal('0.00')
-        new_payment_method = data.get('payment_method') or data.get('paymentMethod')
-        cash_amount = Decimal(str(data.get('cash_amount') or 0))
-        upi_amount = Decimal(str(data.get('upi_amount') or 0))
-        items = data.get('items', [])
+        try:
+            collected_amount = Decimal(str(raw_paid or 0)) if raw_paid is not None else Decimal('0.00')
+            new_payment_method = data.get('payment_method') or data.get('paymentMethod')
+            cash_amount = Decimal(str(data.get('cash_amount') or 0))
+            upi_amount = Decimal(str(data.get('upi_amount') or 0))
+        except Exception:
+            return Response(
+                {'success': False, 'message': 'Invalid numeric payment amount.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if collected_amount < Decimal('0.00') or cash_amount < Decimal('0.00') or upi_amount < Decimal('0.00'):
+            return Response(
+                {'success': False, 'message': 'Payment amounts cannot be negative.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        raw_items = data.get('items')
+        if raw_items is None:
+            items = []
+        elif not isinstance(raw_items, list):
+            return Response({'success': False, 'message': 'items must be a list.'}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            items = raw_items
+        for item in items:
+            if not isinstance(item, dict):
+                return Response({'success': False, 'message': 'Each item must be an object.'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                i_qty = Decimal(str(item.get('qty') or item.get('quantity') or item.get('deliveryQty') or 0))
+                i_emp = Decimal(str(item.get('empty_qty') or item.get('emptyReturnQty') or item.get('empty_quantity') or 0))
+                raw_rate = item.get('rate')
+                if raw_rate is None:
+                    raw_rate = item.get('unit_price')
+                if raw_rate is None:
+                    raw_rate = item.get('price')
+                i_rate = Decimal(str(raw_rate or 0))
+            except Exception:
+                return Response({'success': False, 'message': 'Invalid numeric item quantity, empty quantity, or rate.'}, status=status.HTTP_400_BAD_REQUEST)
+            if i_qty < Decimal('0.00') or i_emp < Decimal('0.00') or i_rate < Decimal('0.00'):
+                return Response({'success': False, 'message': 'Item quantity, empty quantity, and rate cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
         company_id = getattr(request.user, 'CompanyId', 1) or 1
 
         sale = None
@@ -3061,6 +3194,19 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 ).order_by('-DeliveryNoteId').first()
 
             if not active_dn:
+                has_unsettled_sales = Sales.objects.filter(
+                    RouteVehicleDriver=alloc,
+                    CompanyId=company_id,
+                    Status__in=['LIVE', 'PENDING'],
+                ).exists()
+                if not has_unsettled_sales:
+                    return Response(
+                        {
+                            'success': False,
+                            'error': 'No active loaded shift found to end.',
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
                 # NEVER pick up an already COMPLETED or SETTLED shift! Create a fresh delivery note.
                 dn_no = f"DN-{date.today().strftime('%y%m%d')}-A{alloc.RouteVehicleDriverId}"
                 active_dn = DeliveryNote.objects.create(

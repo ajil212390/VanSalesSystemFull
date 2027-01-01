@@ -2,7 +2,7 @@ import logging
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.db.models import Q
-from core.models import Purchase, PurchaseLine, DeliveryNote, Sales, StockMovement, Voucher
+from core.models import Purchase, PurchaseLine, DeliveryNote, ReceiptNote, Sales, StockMovement, Voucher
 
 logger = logging.getLogger(__name__)
 
@@ -148,4 +148,33 @@ def handle_sales_deleted(sender, instance, **kwargs):
 
     except Exception as e:
         logger.error(f"Error in handle_sales_deleted for Sale {getattr(instance, 'SalesId', None)}: {e}")
+
+
+@receiver(post_delete, sender=ReceiptNote)
+def handle_receipt_note_deleted(sender, instance, **kwargs):
+    """
+    When a ReceiptNote is deleted (via API, Django admin, or ORM script):
+    Reverses all associated StockMovement records including SUPPLIER_EMPTY_DISPATCH.
+    """
+    try:
+        rn_id = instance.ReceiptNoteId
+        rn_no = instance.ReceiptNoteNo
+        company_id = instance.CompanyId or 1
+        deleted_sm, _ = StockMovement.objects.filter(
+            Q(TransactionType__in=[
+                'RECEIPT_NOTE_RETURN',
+                'RECEIPT_NOTE',
+                'VAN_UNLOAD_FULL',
+                'VAN_UNLOAD_EMPTY',
+                'GODOWN_RETURN_FULL',
+                'GODOWN_RETURN_EMPTY',
+                'SUPPLIER_EMPTY_DISPATCH',
+                'TRANSFER_IN',
+            ]) &
+            (Q(ReferenceId=rn_id) | Q(TransactionNo=rn_no)),
+            CompanyId=company_id
+        ).delete()
+        logger.info(f"Deleted {deleted_sm} StockMovement records for ReceiptNote #{rn_no} (ID: {rn_id}).")
+    except Exception as e:
+        logger.error(f"Error in handle_receipt_note_deleted for ReceiptNote {getattr(instance, 'ReceiptNoteId', None)}: {e}")
 
