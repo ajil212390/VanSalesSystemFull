@@ -183,6 +183,18 @@ export const ReceiptNotesPage: React.FC = () => {
     },
     enabled: Boolean(createAllocation) });
 
+  // Fetch live onboard stock (Unsold Full / Accessories & Empty Returns) for the selected Van
+  const { data: vanLiveStock = [], isFetching: isFetchingVanStock } = useQuery<any[]>({
+    queryKey: ['van-live-stock', createAllocation],
+    queryFn: async () => {
+      if (!createAllocation) return [];
+      const res = await apiClient.get<any>(`/delivery-notes/van-stock/?allocation_id=${createAllocation}`);
+      const raw = res.data;
+      return Array.isArray(raw) ? raw : (raw?.results || []);
+    },
+    enabled: isCreateModalOpen && createMode === 'VAN_TO_GODOWN' && Boolean(createAllocation),
+  });
+
   // Fetch Available Empty Cylinders in Godown for Supplier Refill Outward
   const { data: godownEmptyStock = [], isFetching: isFetchingGodownEmpty } = useQuery<any[]>({
     queryKey: ['godown-empty-stock', createSourceId],
@@ -274,27 +286,84 @@ export const ReceiptNotesPage: React.FC = () => {
       }));
     }
 
-    const sourceList = (createAllocation && allocatedProducts.length > 0)
-      ? allocatedProducts.map((ap: any) => ({
-          ProductId: ap.product_id || ap.ProductId,
-          ProductName: ap.product_name || ap.ProductName,
-          is_cylinder: ap.is_cylinder ?? isCylinderProduct(ap) }))
+    const liveMap = new Map<number, any>();
+    (vanLiveStock || []).forEach((vs: any) => {
+      const pid = Number(vs.ProductId || vs.product_id || 0);
+      if (pid) liveMap.set(pid, vs);
+    });
+
+    const sourceList = (createAllocation && (vanLiveStock.length > 0 || allocatedProducts.length > 0))
+      ? (vanLiveStock.length > 0
+          ? vanLiveStock.map((vs: any) => ({
+              ProductId: vs.ProductId || vs.product_id,
+              ProductName: vs.ProductName || vs.product_name,
+              is_cylinder: typeof vs.IsCylinder === 'boolean' ? vs.IsCylinder : isCylinderProduct(vs),
+              full_qty: Number(vs.BalanceQty ?? 0),
+              empty_qty: Number(vs.EmptyQty ?? 0),
+            }))
+          : allocatedProducts.map((ap: any) => {
+              const pid = Number(ap.product_id || ap.ProductId || 0);
+              const vs = liveMap.get(pid);
+              return {
+                ProductId: pid,
+                ProductName: ap.product_name || ap.ProductName,
+                is_cylinder: ap.is_cylinder ?? isCylinderProduct(ap),
+                full_qty: Number(vs?.BalanceQty ?? 0),
+                empty_qty: Number(vs?.EmptyQty ?? 0),
+              };
+            }))
       : (Array.isArray(products) ? products : (products as any)?.results || []).map((p: any) => ({
           ProductId: p.ProductId || p.id,
           ProductName: p.ProductName || p.name,
-          is_cylinder: isCylinderProduct(p) }));
+          is_cylinder: isCylinderProduct(p),
+          full_qty: 0,
+          empty_qty: 0,
+        }));
 
     return sourceList.map((p: any) => ({
       value: String(p.ProductId),
       label: p.ProductName || `Product ${p.ProductId}`,
       product_name: p.ProductName,
-      empty_qty: 0,
+      full_qty: p.full_qty ?? 0,
+      empty_qty: p.empty_qty ?? 0,
       is_cylinder: Boolean(p.is_cylinder) }));
-  }, [products, allocatedProducts, createAllocation, createMode, godownEmptyStock]);
+  }, [products, allocatedProducts, vanLiveStock, createAllocation, createMode, godownEmptyStock]);
 
   const [createLines, setCreateLines] = useState<
     Array<{ productId: number; productName?: string; filledQty: number | string; emptyQty: number | string; isCylinder?: boolean }>
   >([{ productId: 0, filledQty: '', emptyQty: '', isCylinder: true }]);
+
+  const applyVanStockAutoFill = (stockItems: any[]) => {
+    const activeItems = (stockItems || []).filter(
+      (vs: any) => Number(vs.BalanceQty ?? 0) > 0 || Number(vs.EmptyQty ?? 0) > 0
+    );
+    if (activeItems.length > 0) {
+      setCreateLines(
+        activeItems.map((vs: any) => {
+          const isCyl = typeof vs.IsCylinder === 'boolean' ? vs.IsCylinder : isCylinderProduct(vs);
+          const fQty = Number(vs.BalanceQty ?? 0);
+          const eQty = isCyl ? Number(vs.EmptyQty ?? 0) : 0;
+          return {
+            productId: Number(vs.ProductId || vs.product_id),
+            productName: vs.ProductName || vs.product_name,
+            filledQty: fQty > 0 ? fQty : 0,
+            emptyQty: isCyl ? (eQty > 0 ? eQty : '') : '',
+            isCylinder: isCyl,
+          };
+        })
+      );
+    } else {
+      setCreateLines([{ productId: 0, filledQty: '', emptyQty: '', isCylinder: true }]);
+    }
+  };
+
+  // Auto-fill current onboard stock whenever a van is selected in Van to Godown Return mode
+  useEffect(() => {
+    if (!isCreateModalOpen || createMode !== 'VAN_TO_GODOWN' || !createAllocation || isFetchingVanStock) {
+      return;
+    }
+    applyVanStockAutoFill(vanLiveStock);
+  }, [isCreateModalOpen, createMode, createAllocation, vanLiveStock, isFetchingVanStock]);
 
   const handleOpenCreateModal = () => {
     setCreateMode('SUPPLIER_REFILL');
@@ -797,16 +866,55 @@ export const ReceiptNotesPage: React.FC = () => {
                         <Text size="11px" c="#800020" fw={500}>Checking godown empty stock...</Text>
                       </Group>
                     )}
-                    {createMode !== 'SUPPLIER_REFILL' && isFetchingAllocated && (
+                    {createMode !== 'SUPPLIER_REFILL' && (isFetchingAllocated || isFetchingVanStock) && (
                       <Group gap={4}>
                         <Loader size={12} color="#800020" />
-                        <Text size="11px" c="#800020" fw={500}>Fetching van products...</Text>
+                        <Text size="11px" c="#800020" fw={500}>Fetching van stock...</Text>
                       </Group>
                     )}
                   </Group>
                 }
                 labelPosition="left"
               />
+
+              {/* Live Van Onboard Stock Summary Strip (Van to Godown Return mode) */}
+              {createMode === 'VAN_TO_GODOWN' && createAllocation && !isFetchingVanStock && (
+                <Paper p="xs" radius="md" withBorder style={{ backgroundColor: '#fdf2f4', borderColor: '#f5c2cb' }}>
+                  <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+                    <Group gap="xs" wrap="wrap">
+                      <Text size="xs" fw={700} c="#800020">Current Van Stock:</Text>
+                      {vanLiveStock.filter((vs: any) => Number(vs.BalanceQty ?? 0) > 0 || Number(vs.EmptyQty ?? 0) > 0).length > 0 ? (
+                        vanLiveStock
+                          .filter((vs: any) => Number(vs.BalanceQty ?? 0) > 0 || Number(vs.EmptyQty ?? 0) > 0)
+                          .map((vs: any) => (
+                            <Badge
+                              key={vs.ProductId}
+                              size="sm"
+                              variant="light"
+                              color="burgundy"
+                              styles={{ root: { fontWeight: 700, textTransform: 'none' } }}
+                            >
+                              {vs.ProductName}: {Number(vs.AllocatedQty ?? 0)} Loaded • {Number(vs.DeliveredQty ?? 0)} Sold • {Number(vs.BalanceQty ?? 0)} Unsold
+                              {vs.IsCylinder ? ` • ${Number(vs.EmptyQty ?? 0)} Empty` : ''}
+                            </Badge>
+                          ))
+                      ) : (
+                        <Text size="xs" c="dimmed" fw={500}>No remaining stock currently on this van.</Text>
+                      )}
+                    </Group>
+                    {vanLiveStock.some((vs: any) => Number(vs.BalanceQty ?? 0) > 0 || Number(vs.EmptyQty ?? 0) > 0) && (
+                      <Button
+                        size="compact-xs"
+                        variant="light"
+                        color="burgundy"
+                        onClick={() => applyVanStockAutoFill(vanLiveStock)}
+                      >
+                        Auto-fill Van Stock
+                      </Button>
+                    )}
+                  </Group>
+                </Paper>
+              )}
 
               {/* Single Unified Returned Products List */}
               <Stack gap="xs">
@@ -826,20 +934,42 @@ export const ReceiptNotesPage: React.FC = () => {
                           searchable
                           nothingFoundMessage={createMode === 'SUPPLIER_REFILL' ? 'No cylinder products found' : 'No products found'}
                           comboboxProps={{ withinPortal: true, zIndex: 1000 }}
-                          renderOption={createMode === 'SUPPLIER_REFILL' ? ({ option }) => {
+                          renderOption={({ option }) => {
                             const p = productOptions.find((item: any) => String(item.value) === option.value);
-                            const count = (p as any)?.empty_qty;
+                            if (createMode === 'SUPPLIER_REFILL') {
+                              const count = (p as any)?.empty_qty;
+                              return (
+                                <Group justify="space-between" wrap="nowrap" style={{ width: '100%' }}>
+                                  <Text size="sm">{(p as any)?.product_name || option.label}</Text>
+                                  {count !== undefined && (
+                                    <Badge size="xs" variant="light" color={count > 0 ? 'burgundy' : 'gray'} styles={{ root: { fontWeight: 700 } }}>
+                                      {count} Empty Avail
+                                    </Badge>
+                                  )}
+                                </Group>
+                              );
+                            }
+                            const fCount = (p as any)?.full_qty ?? 0;
+                            const eCount = (p as any)?.empty_qty ?? 0;
+                            const isCylOpt = Boolean((p as any)?.is_cylinder);
                             return (
                               <Group justify="space-between" wrap="nowrap" style={{ width: '100%' }}>
                                 <Text size="sm">{(p as any)?.product_name || option.label}</Text>
-                                {count !== undefined && (
-                                  <Badge size="xs" variant="light" color={count > 0 ? 'burgundy' : 'gray'} styles={{ root: { fontWeight: 700 } }}>
-                                    {count} Empty Avail
-                                  </Badge>
+                                {createAllocation && (
+                                  <Group gap={4} wrap="nowrap">
+                                    <Badge size="xs" variant="light" color={fCount > 0 ? 'burgundy' : 'gray'} styles={{ root: { fontWeight: 700 } }}>
+                                      {fCount} Full
+                                    </Badge>
+                                    {isCylOpt && (
+                                      <Badge size="xs" variant="outline" color={eCount > 0 ? 'dark' : 'gray'} styles={{ root: { fontWeight: 700 } }}>
+                                        {eCount} Empty
+                                      </Badge>
+                                    )}
+                                  </Group>
                                 )}
                               </Group>
                             );
-                          } : undefined}
+                          }}
                           rightSection={
                             createMode === 'SUPPLIER_REFILL' && line.productId > 0 && availEmpty !== undefined ? (
                               <Badge size="xs" variant="light" color={availEmpty > 0 ? 'burgundy' : 'gray'} mr={4} styles={{ root: { fontWeight: 700 } }}>

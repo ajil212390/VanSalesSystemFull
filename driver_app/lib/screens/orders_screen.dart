@@ -2182,7 +2182,9 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
                                     cashAmount: cashAmt,
                                     upiAmount: upiAmt,
                                   );
-                                  await InvoiceHelper.invalidateCachedPdf(order.ticketId);
+                                  if (ok) {
+                                    await InvoiceHelper.invalidateCachedPdf(order.ticketId);
+                                  }
 
                                   if (ctx.mounted) Navigator.pop(ctx);
                                   if (context.mounted) {
@@ -2320,9 +2322,13 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
 
     showModalBottomSheet(
       context: context,
+      isDismissible: false,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) => Container(
+        builder: (context, setModalState) => PopScope(
+          canPop: !isDeleting,
+          child: Container(
           padding: EdgeInsets.fromLTRB(20, 14, 20, 20 + MediaQuery.of(ctx).padding.bottom),
           decoration: const BoxDecoration(
             color: Colors.white,
@@ -2436,6 +2442,7 @@ class _OrdersScreenState extends State<OrdersScreen> with WidgetsBindingObserver
               ),
             ],
           ),
+        ),
         ),
       ),
     );

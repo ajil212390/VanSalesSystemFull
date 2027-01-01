@@ -1163,7 +1163,16 @@ class AppState extends ChangeNotifier {
     lastSyncTime = DateTime.now();
     notifyListeners();
 
-    // Live sync to backend database
+    // Live sync to backend database (snapshot local state so failed syncs roll back cleanly)
+    final prevOrderInserted = newOrder;
+    final prevCylSnapshots = deliveryItems
+        .map((it) => MapEntry(it.cylinder, [it.cylinder.filledStock, it.cylinder.emptyStock]))
+        .toList();
+    final prevOtherSnapshots = otherProducts
+        .map((p) => MapEntry(p, [p.deliveredStock, p.balanceStock]))
+        .toList();
+    final prevCustOutstanding = selectedCustomer?.outstanding;
+
     if (currentAllocationId != null && currentAllocationId! > 0) {
       final backendItems = activeItems.map((it) => {
         'product_id': it.cylinder.productId,
@@ -1194,6 +1203,7 @@ class AppState extends ChangeNotifier {
 
       final allBackendItems = [...backendItems, ...backendOtherItems];
 
+      bool syncOk = false;
       try {
         final res = await ApiService.createSale(
           allocationId: currentAllocationId!,
@@ -1206,6 +1216,7 @@ class AppState extends ChangeNotifier {
           ticketId: ticketId,
         );
         if (res['success'] == true) {
+          syncOk = true;
           final returnedTicket = res['ticket_id']?.toString();
           if (returnedTicket != null && returnedTicket.isNotEmpty) {
             newOrder.ticketId = returnedTicket;
@@ -1222,6 +1233,32 @@ class AppState extends ChangeNotifier {
         }
       } catch (e) {
         debugPrint('Live backend sale sync error: $e');
+      }
+
+      if (!syncOk) {
+        // Roll back local stock & order changes when backend rejected or failed
+        for (final entry in prevCylSnapshots) {
+          entry.key.filledStock = entry.value[0];
+          entry.key.emptyStock = entry.value[1];
+        }
+        for (final entry in prevOtherSnapshots) {
+          entry.key.deliveredStock = entry.value[0];
+          entry.key.balanceStock = entry.value[1];
+        }
+        if (selectedCustomer != null && prevCustOutstanding != null) {
+          selectedCustomer!.outstanding = prevCustOutstanding;
+          try {
+            final custInList = customers.firstWhere((c) =>
+              (selectedCustomer?.ledgerId != null && c.ledgerId == selectedCustomer!.ledgerId) ||
+              (c.name.toLowerCase() == selectedCustomer!.name.toLowerCase())
+            );
+            custInList.outstanding = prevCustOutstanding;
+          } catch (_) {}
+        }
+        orders.remove(prevOrderInserted);
+        lastSyncTime = DateTime.now();
+        notifyListeners();
+        return false;
       }
     }
 
@@ -1428,27 +1465,43 @@ class AppState extends ChangeNotifier {
       return false;
     }
 
-    // Restore cylinder stock locally only after backend confirms deletion
+    // Restore cylinder & accessory stock locally only after backend confirms deletion
     for (final item in order.items) {
-      final cylinder = cylinders.firstWhere(
-        (c) => c.weight == item.cylinder.weight,
-        orElse: () => item.cylinder,
+      final cylIdx = cylinders.indexWhere(
+        (c) => (item.cylinder.productId != null && c.productId == item.cylinder.productId) ||
+               c.weight == item.cylinder.weight,
       );
-      if (item.deliveryQty > 0) {
-        cylinder.filledStock += item.deliveryQty;
-      }
-      if (item.emptyReturnQty > 0) {
-        cylinder.emptyStock = (cylinder.emptyStock - item.emptyReturnQty).clamp(0, 9999);
+      if (cylIdx != -1) {
+        final cylinder = cylinders[cylIdx];
+        if (item.deliveryQty > 0) {
+          cylinder.filledStock += item.deliveryQty;
+        }
+        if (item.emptyReturnQty > 0) {
+          cylinder.emptyStock = (cylinder.emptyStock - item.emptyReturnQty).clamp(0, 9999);
+        }
+      } else {
+        final otherIdx = otherProducts.indexWhere(
+          (p) => (item.cylinder.productId != null && p.productId == item.cylinder.productId) ||
+                 p.name.toLowerCase() == item.cylinder.weight.toLowerCase(),
+        );
+        if (otherIdx != -1 && item.deliveryQty > 0) {
+          final prod = otherProducts[otherIdx];
+          prod.deliveredStock = (prod.deliveredStock - item.deliveryQty).clamp(0, 9999);
+          prod.balanceStock = (prod.initialStock - prod.deliveredStock).clamp(0, 9999);
+        }
       }
     }
     orders.removeWhere((o) => o.ticketId == order.ticketId);
     lastSyncTime = DateTime.now();
     notifyListeners();
 
-    // Immediately refresh from backend to ensure 100% authoritative stock, customers, and sales sync
+    // Refresh from backend in the background so the delete dialog closes immediately
+    // while keeping stock, customers, and sales authoritative.
     try {
       fetchCustomers();
-      await syncFromBackend();
+      syncFromBackend().catchError((e) {
+        debugPrint('Post-delete sync error: $e');
+      });
     } catch (e) {
       debugPrint('Post-delete sync error: $e');
     }
@@ -1472,25 +1525,57 @@ class AppState extends ChangeNotifier {
     if (index == -1) return false;
 
     final oldOrder = orders[index];
+    final prevCylSnapshots = cylinders
+        .map((c) => MapEntry(c, [c.filledStock, c.emptyStock]))
+        .toList();
+    final prevOtherSnapshots = otherProducts
+        .map((p) => MapEntry(p, [p.deliveredStock, p.balanceStock]))
+        .toList();
 
-    // 1. Revert previous cylinder stock impact locally
+    // 1. Revert previous cylinder & accessory stock impact locally
     for (final it in oldOrder.items) {
-      final cyl = cylinders.firstWhere(
-        (c) => c.productId == it.cylinder.productId || c.weight == it.cylinder.weight,
-        orElse: () => it.cylinder,
+      final cylIdx = cylinders.indexWhere(
+        (c) => (it.cylinder.productId != null && c.productId == it.cylinder.productId) ||
+               c.weight == it.cylinder.weight,
       );
-      cyl.filledStock += it.deliveryQty;
-      cyl.emptyStock = (cyl.emptyStock - it.emptyReturnQty).clamp(0, 9999);
+      if (cylIdx != -1) {
+        final cyl = cylinders[cylIdx];
+        cyl.filledStock += it.deliveryQty;
+        cyl.emptyStock = (cyl.emptyStock - it.emptyReturnQty).clamp(0, 9999);
+      } else {
+        final otherIdx = otherProducts.indexWhere(
+          (p) => (it.cylinder.productId != null && p.productId == it.cylinder.productId) ||
+                 p.name.toLowerCase() == it.cylinder.weight.toLowerCase(),
+        );
+        if (otherIdx != -1 && it.deliveryQty > 0) {
+          final prod = otherProducts[otherIdx];
+          prod.deliveredStock = (prod.deliveredStock - it.deliveryQty).clamp(0, 9999);
+          prod.balanceStock = (prod.initialStock - prod.deliveredStock).clamp(0, 9999);
+        }
+      }
     }
 
-    // 2. Apply new cylinder stock impact locally
+    // 2. Apply new cylinder & accessory stock impact locally
     for (final it in updatedItems) {
-      final cyl = cylinders.firstWhere(
-        (c) => c.productId == it.cylinder.productId || c.weight == it.cylinder.weight,
-        orElse: () => it.cylinder,
+      final cylIdx = cylinders.indexWhere(
+        (c) => (it.cylinder.productId != null && c.productId == it.cylinder.productId) ||
+               c.weight == it.cylinder.weight,
       );
-      cyl.filledStock = (cyl.filledStock - it.deliveryQty).clamp(0, 9999);
-      cyl.emptyStock += it.emptyReturnQty;
+      if (cylIdx != -1) {
+        final cyl = cylinders[cylIdx];
+        cyl.filledStock = (cyl.filledStock - it.deliveryQty).clamp(0, 9999);
+        cyl.emptyStock += it.emptyReturnQty;
+      } else {
+        final otherIdx = otherProducts.indexWhere(
+          (p) => (it.cylinder.productId != null && p.productId == it.cylinder.productId) ||
+                 p.name.toLowerCase() == it.cylinder.weight.toLowerCase(),
+        );
+        if (otherIdx != -1 && it.deliveryQty > 0) {
+          final prod = otherProducts[otherIdx];
+          prod.deliveredStock += it.deliveryQty;
+          prod.balanceStock = (prod.initialStock - prod.deliveredStock).clamp(0, 9999);
+        }
+      }
     }
 
     final totalDeliv = updatedItems.fold<int>(0, (sum, it) => sum + it.deliveryQty);
@@ -1559,12 +1644,25 @@ class AppState extends ChangeNotifier {
       if (res['success'] == true) {
         fetchCustomers();
         syncFromBackend();
+        return true;
       }
-      return res['success'] == true;
     } catch (e) {
       debugPrint('Live backend order update error: $e');
-      return false;
     }
+
+    // Roll back local stock & order when backend update failed
+    for (final entry in prevCylSnapshots) {
+      entry.key.filledStock = entry.value[0];
+      entry.key.emptyStock = entry.value[1];
+    }
+    for (final entry in prevOtherSnapshots) {
+      entry.key.deliveredStock = entry.value[0];
+      entry.key.balanceStock = entry.value[1];
+    }
+    orders[index] = oldOrder;
+    lastSyncTime = DateTime.now();
+    notifyListeners();
+    return false;
   }
 
   Future<bool> updateOrderAmount(String ticketId, double newAmount, {String? newPaymentMethod, double? cashAmount, double? upiAmount}) async {
@@ -1622,12 +1720,17 @@ class AppState extends ChangeNotifier {
       if (res['success'] == true) {
         fetchCustomers();
         syncFromBackend();
+        return true;
       }
-      return res['success'] == true;
     } catch (e) {
       debugPrint('Live backend order update error: $e');
-      return false;
     }
+
+    // Roll back order when backend update failed
+    orders[index] = oldOrder;
+    lastSyncTime = DateTime.now();
+    notifyListeners();
+    return false;
   }
 
   /// Driver End Shift action
@@ -1667,47 +1770,104 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void collectEmptyCylindersBatch(Customer customer, Map<CylinderType, int> collectedItems) {
+  Future<bool> collectEmptyCylindersBatch(Customer customer, Map<CylinderType, int> collectedItems) async {
     final List<DeliveryItem> itemsList = [];
+    final List<Map<String, dynamic>> backendItems = [];
     int totalCount = 0;
 
     collectedItems.forEach((cyl, count) {
       if (count > 0) {
-        cyl.emptyStock += count;
         totalCount += count;
         itemsList.add(DeliveryItem(
           cylinder: cyl,
           deliveryQty: 0,
           emptyReturnQty: count,
         ));
+        backendItems.add({
+          'product_id': cyl.productId,
+          'weight': cyl.weight,
+          'qty': 0,
+          'empty_qty': count,
+          'rate': 0.0,
+          'gst_pct': 0.0,
+        });
       }
     });
 
-    if (totalCount > 0) {
-      _stopCounter++;
-      final now = TimeOfDay.now();
-      final hour = now.hourOfPeriod == 0 ? 12 : now.hourOfPeriod;
-      final period = now.period == DayPeriod.am ? 'AM' : 'PM';
-      final timeStr =
-          '${hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} $period';
+    if (totalCount == 0) return false;
 
-      _orderCounter++;
-      orders.insert(
-        0,
-        DeliveryOrder(
-          ticketId: 'ER-${88490 + _orderCounter}',
-          customer: customer,
-          items: itemsList,
-          totalCylinders: 0,
-          totalEmpties: totalCount,
-          amount: 0.0,
+    final randomSuffix = DateTime.now().millisecondsSinceEpoch.toString().substring(7);
+    String ticketId = 'EMTRTN-$randomSuffix';
+    int? salesId;
+
+    // Persist empty return to backend FIRST so End Allocation & Godown stock stay authoritative
+    if (currentAllocationId != null && currentAllocationId! > 0) {
+      try {
+        final res = await ApiService.createSale(
+          allocationId: currentAllocationId!,
+          customerLedgerId: customer.ledgerId ?? 0,
+          items: backendItems,
           paymentMethod: 'Empty Return',
-          time: timeStr,
-          stopNumber: _stopCounter,
-        ),
-      );
+          amountCollected: 0.0,
+          cashAmount: 0.0,
+          upiAmount: 0.0,
+          ticketId: ticketId,
+        );
+        if (res['success'] != true) {
+          return false;
+        }
+        final returnedTicket = res['ticket_id']?.toString();
+        if (returnedTicket != null && returnedTicket.isNotEmpty) {
+          ticketId = returnedTicket;
+        }
+        final sid = res['sales_id'];
+        if (sid is int) {
+          salesId = sid;
+        } else if (sid != null) {
+          salesId = int.tryParse(sid.toString());
+        }
+      } catch (e) {
+        debugPrint('Live backend empty collect error: $e');
+        return false;
+      }
     }
+
+    collectedItems.forEach((cyl, count) {
+      if (count > 0) {
+        cyl.emptyStock += count;
+      }
+    });
+
+    _stopCounter++;
+    final now = TimeOfDay.now();
+    final hour = now.hourOfPeriod == 0 ? 12 : now.hourOfPeriod;
+    final period = now.period == DayPeriod.am ? 'AM' : 'PM';
+    final timeStr =
+        '${hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} $period';
+
+    _orderCounter++;
+    orders.insert(
+      0,
+      DeliveryOrder(
+        ticketId: ticketId,
+        salesId: salesId,
+        customer: customer,
+        items: itemsList,
+        totalCylinders: 0,
+        totalEmpties: totalCount,
+        amount: 0.0,
+        paymentMethod: 'Empty Return',
+        time: timeStr,
+        stopNumber: _stopCounter,
+      ),
+    );
+    lastSyncTime = DateTime.now();
     notifyListeners();
+    if (currentAllocationId != null && currentAllocationId! > 0) {
+      fetchCustomers();
+      syncFromBackend();
+    }
+    return true;
   }
 
   void resetDelivery() {
@@ -1955,8 +2115,8 @@ class AppState extends ChangeNotifier {
           return WarehouseItem(
             weight: w,
             title: (p['ProductName'] ?? '').toString(),
-            filledStock: safeInt(p['InGodown']),
-            emptyStock: 0,
+            filledStock: safeInt(p['GodownFilledQty'] ?? p['InGodown']),
+            emptyStock: safeInt(p['GodownEmptyQty']),
             price: safeDouble(p['SalesPrice']),
           );
         }).toList();

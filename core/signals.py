@@ -87,12 +87,22 @@ def handle_sales_deleted(sender, instance, **kwargs):
         s_id = instance.SalesId
         company_id = instance.CompanyId
 
-        # 1. Reverse StockMovement
-        StockMovement.objects.filter(
-            CompanyId=company_id,
-            TransactionType__in=['SALES', 'VAN_SALE', 'VAN_EMPTY_RETURN', 'SALES_OUT', 'SALES_IN'],
-            TransactionNo=t_no
-        ).delete()
+        # 1. Reverse StockMovement (both van and direct/godown sales & empty returns, matching SalesNo or InvoiceNo)
+        tx_nos = [t for t in [t_no, getattr(instance, 'InvoiceNo', None)] if t]
+        if tx_nos:
+            StockMovement.objects.filter(
+                CompanyId=company_id,
+                TransactionType__in=[
+                    'SALES',
+                    'VAN_SALE',
+                    'DIRECT_SALE',
+                    'VAN_EMPTY_RETURN',
+                    'GODOWN_RETURN_EMPTY',
+                    'SALES_OUT',
+                    'SALES_IN',
+                ],
+                TransactionNo__in=tx_nos
+            ).delete()
 
         # 2. Cancel and clean up Vouchers
         vouchers = Voucher.objects.filter(

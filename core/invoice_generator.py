@@ -3183,15 +3183,25 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
         except Exception:
             pass
 
-    # Items Table with Stock Quantity, Purchase Rate (excl. GST) and Total Amount
-    col_widths = [32, 228, 85, 100, 100]
-    th_cells = [
-        Paragraph("Sl no.", th_style),
-        Paragraph("Item / Cylinder Description", ParagraphStyle('ThLeft', parent=th_style, alignment=0)),
-        Paragraph("Stock Qty", th_style),
-        Paragraph("Purchase Rate (excl. GST)", ParagraphStyle('ThR1', parent=th_style, alignment=2)),
-        Paragraph("Total Amount", ParagraphStyle('ThR2', parent=th_style, alignment=2)),
-    ]
+    # Items Table:
+    # - Supplier Refill Outward (returnable empty cylinders): quantity-only challan (NO rate/amount/valuation)
+    # - Godown Inward Receipt Note: full 5-column table with Stock Qty, Purchase Rate (excl. GST), and Total Amount
+    if is_supplier_refill:
+        col_widths = [40, 395, 110]
+        th_cells = [
+            Paragraph("Sl no.", th_style),
+            Paragraph("Item / Cylinder Description", ParagraphStyle('ThLeft', parent=th_style, alignment=0)),
+            Paragraph("Empty Qty", th_style),
+        ]
+    else:
+        col_widths = [32, 228, 85, 100, 100]
+        th_cells = [
+            Paragraph("Sl no.", th_style),
+            Paragraph("Item / Cylinder Description", ParagraphStyle('ThLeft', parent=th_style, alignment=0)),
+            Paragraph("Stock Qty", th_style),
+            Paragraph("Purchase Rate (excl. GST)", ParagraphStyle('ThR1', parent=th_style, alignment=2)),
+            Paragraph("Total Amount", ParagraphStyle('ThR2', parent=th_style, alignment=2)),
+        ]
     table_rows = [th_cells]
 
     lines = list(receipt_note.lines.select_related('Product', 'Unit').all())
@@ -3201,13 +3211,20 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
     tot_valuation = 0.0
 
     if not lines:
-        table_rows.append([
-            Paragraph("1", cell_center),
-            Paragraph("Commercial / Domestic Gas Cylinders", cell_bold),
-            Paragraph("0 NOS", cell_center),
-            Paragraph("Rs. 0.00", cell_right),
-            Paragraph("Rs. 0.00", cell_right_bold),
-        ])
+        if is_supplier_refill:
+            table_rows.append([
+                Paragraph("1", cell_center),
+                Paragraph("Commercial / Domestic Gas Cylinders", cell_bold),
+                Paragraph("0 NOS", cell_center),
+            ])
+        else:
+            table_rows.append([
+                Paragraph("1", cell_center),
+                Paragraph("Commercial / Domestic Gas Cylinders", cell_bold),
+                Paragraph("0 NOS", cell_center),
+                Paragraph("Rs. 0.00", cell_right),
+                Paragraph("Rs. 0.00", cell_right_bold),
+            ])
     else:
         for idx, ln in enumerate(lines, 1):
             p_name = ln.Product.ProductName if ln.Product else f"Product #{ln.Product_id}"
@@ -3238,22 +3255,36 @@ def generate_receipt_note_pdf(receipt_note, company_id=1):
                     parts.append(f"Empty: {e_qty}")
                 breakdown_sub = f"<br/><font size=7 color='#64748B'>({' • '.join(parts)})</font>"
 
-            table_rows.append([
-                Paragraph(str(idx), cell_center),
-                Paragraph(f"{p_name}{breakdown_sub}", cell_bold),
-                Paragraph(f"<b>{line_tot} NOS</b>", cell_center),
-                Paragraph(f"Rs. {p_rate:,.2f}", cell_right),
-                Paragraph(f"<b>Rs. {line_total:,.2f}</b>", cell_right_bold),
-            ])
+            if is_supplier_refill:
+                table_rows.append([
+                    Paragraph(str(idx), cell_center),
+                    Paragraph(f"{p_name}{breakdown_sub}", cell_bold),
+                    Paragraph(f"<b>{line_tot} NOS</b>", cell_center),
+                ])
+            else:
+                table_rows.append([
+                    Paragraph(str(idx), cell_center),
+                    Paragraph(f"{p_name}{breakdown_sub}", cell_bold),
+                    Paragraph(f"<b>{line_tot} NOS</b>", cell_center),
+                    Paragraph(f"Rs. {p_rate:,.2f}", cell_right),
+                    Paragraph(f"<b>Rs. {line_total:,.2f}</b>", cell_right_bold),
+                ])
 
     # Totals Row
-    table_rows.append([
-        Paragraph("", cell_center),
-        Paragraph("<b>GRAND TOTAL RECEIVED QUANTITY &amp; VALUATION</b>", cell_bold),
-        Paragraph(f"<b>{tot_units} NOS</b>", cell_center),
-        Paragraph("<b>TOTAL (Excl. GST)</b>", cell_right_bold),
-        Paragraph(f"<b>Rs. {tot_valuation:,.2f}</b>", cell_right_bold),
-    ])
+    if is_supplier_refill:
+        table_rows.append([
+            Paragraph("", cell_center),
+            Paragraph("<b>TOTAL EMPTY CYLINDERS DISPATCHED</b>", cell_bold),
+            Paragraph(f"<b>{tot_units} NOS</b>", cell_center),
+        ])
+    else:
+        table_rows.append([
+            Paragraph("", cell_center),
+            Paragraph("<b>GRAND TOTAL RECEIVED QUANTITY &amp; VALUATION</b>", cell_bold),
+            Paragraph(f"<b>{tot_units} NOS</b>", cell_center),
+            Paragraph("<b>TOTAL (Excl. GST)</b>", cell_right_bold),
+            Paragraph(f"<b>Rs. {tot_valuation:,.2f}</b>", cell_right_bold),
+        ])
 
     items_table = Table(table_rows, colWidths=col_widths)
     t_style = [

@@ -334,7 +334,7 @@ class _CollectEmptyScreenState extends State<CollectEmptyScreen> {
                   height: 48,
                   child: ElevatedButton(
                     onPressed: (_selectedCustomer != null && _totalEmptyCount > 0)
-                        ? () {
+                        ? () async {
                             final Map<CylinderType, int> batch = {};
                             for (final cyl in state.cylinders) {
                               final count = _getCount(cyl.weight);
@@ -343,8 +343,18 @@ class _CollectEmptyScreenState extends State<CollectEmptyScreen> {
                               }
                             }
                             _savedSummary = Map.from(_counts);
-                            state.collectEmptyCylindersBatch(_selectedCustomer!, batch);
-                            setState(() => _showSuccess = true);
+                            final ok = await state.collectEmptyCylindersBatch(_selectedCustomer!, batch);
+                            if (!context.mounted) return;
+                            if (ok) {
+                              setState(() => _showSuccess = true);
+                            } else {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Failed to save empty return to server. Please check connection and retry.'),
+                                  backgroundColor: Color(0xFFB91C1C),
+                                ),
+                              );
+                            }
                           }
                         : null,
                     style: ElevatedButton.styleFrom(

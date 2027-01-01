@@ -646,7 +646,7 @@ export const SalesFormPage: React.FC = () => {
         RouteId: routeId ? Number(routeId) : 1,
         godown_id: Number(godownId) || 1,
         CustomerLedger: customerId ? Number(customerId) : null,
-        PaymentMethod: 'CASH',
+        PaymentMethod: 'Empty Return',
         advance_to_adjust: 0,
         PaidNow: 0,
         PaidAmount: 0,
