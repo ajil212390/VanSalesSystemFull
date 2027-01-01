@@ -1364,6 +1364,21 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
+        active_sales_qs = Sales.objects.filter(
+            CompanyId=instance.CompanyId or 1,
+            RouteTripId=instance.DeliveryNoteId,
+        ).exclude(Status='CANCELLED')
+        active_sales_count = active_sales_qs.count()
+        if active_sales_count > 0:
+            return Response(
+                {
+                    'error': (
+                        f"Cannot delete Delivery Note #{instance.DeliveryNoteNo} because it has "
+                        f"{active_sales_count} active sale(s). Please delete or cancel those sales first."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         with transaction.atomic():
             # Delete all associated stock movements strictly for this specific Delivery Note
             StockMovement.objects.filter(
