@@ -1371,6 +1371,11 @@ class DeliveryNoteViewSet(viewsets.ModelViewSet):
                 TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'DELIVERY_NOTE_IN'],
                 ReferenceId=instance.DeliveryNoteId
             ).delete()
+            StockMovement.objects.filter(
+                CompanyId=instance.CompanyId or 1,
+                TransactionType__in=['VAN_UNLOAD_FULL', 'GODOWN_RETURN_FULL', 'VAN_UNLOAD_EMPTY', 'GODOWN_RETURN_EMPTY'],
+                TransactionNo=f"ERD-{instance.DeliveryNoteId}"
+            ).delete()
             instance.lines.all().delete()
             instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

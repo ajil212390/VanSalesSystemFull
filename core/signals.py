@@ -66,8 +66,14 @@ def handle_delivery_note_deleted(sender, instance, **kwargs):
         dn_no = instance.DeliveryNoteNo
         company_id = instance.CompanyId or 1
         deleted_sm, _ = StockMovement.objects.filter(
-            Q(TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'DELIVERY_NOTE_IN']) &
-            (Q(ReferenceId=dn_id) | Q(TransactionNo=dn_no)),
+            (
+                Q(TransactionType__in=['DELIVERY_NOTE', 'DELIVERY_NOTE_OUT', 'DELIVERY_NOTE_IN']) &
+                (Q(ReferenceId=dn_id) | Q(TransactionNo=dn_no))
+            ) |
+            (
+                Q(TransactionType__in=['VAN_UNLOAD_FULL', 'GODOWN_RETURN_FULL', 'VAN_UNLOAD_EMPTY', 'GODOWN_RETURN_EMPTY']) &
+                Q(TransactionNo=f"ERD-{dn_id}")
+            ),
             CompanyId=company_id
         ).delete()
         logger.info(f"Deleted {deleted_sm} StockMovement records for DeliveryNote #{dn_no} (ID: {dn_id}).")
