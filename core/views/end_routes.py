@@ -358,6 +358,16 @@ class EndRouteDriverViewSet(viewsets.ModelViewSet):
                 pmt = Payment.objects.filter(
                     Q(Narration__icontains=s.SalesNo) | (Q(Narration__icontains=s.InvoiceNo) if s.InvoiceNo else Q())
                 ).first()
+                if not pmt:
+                    bill_refs = [x for x in (s.SalesNo, s.InvoiceNo) if x]
+                    bwa = BillwiseAllocation.objects.filter(
+                        BillReference__in=bill_refs,
+                        PaymentLine__Payment__isnull=False,
+                    ).select_related('PaymentLine__Payment').exclude(
+                        PaymentLine__Payment__Status='CANCELLED'
+                    ).order_by('-BillwiseAllocationId').first()
+                    if bwa and bwa.PaymentLine and bwa.PaymentLine.Payment:
+                        pmt = bwa.PaymentLine.Payment
                 r_no = None
                 r_status = None
                 if pmt:
